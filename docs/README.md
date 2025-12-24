@@ -61,9 +61,21 @@ docs/
 
 ## Creating Documents
 
-Use templates from `templates/` as starting points:
+Use the Claude commands to create documents with guided workflows:
+
+| Command | Purpose |
+|---------|---------|
+| `/docs:reference` | Capture external knowledge (papers, deep research outputs) |
+| `/docs:concept` | Explore an idea or hypothesis before experimenting |
+| `/docs:experiment` | Scaffold a new experiment with proposal and method |
+| `/docs:result` | Record observations and analysis for a completed experiment |
+
+Or use templates directly:
 
 ```bash
+# New reference
+cp docs/templates/reference.md docs/references/literature/YYYY-MM-DD-paper-name.md
+
 # New concept
 cp docs/templates/concept.md docs/concepts/my-idea.md
 
