@@ -16,3 +16,22 @@ Use `@/openspec/AGENTS.md` to learn:
 Keep this managed block so 'openspec update' can refresh the instructions.
 
 <!-- OPENSPEC:END -->
+
+# Project Structure
+
+## docs/
+
+Research documentation separate from code changes. Use for:
+- **references/**: External sources (papers, deep research outputs)
+- **concepts/**: Ideas and hypotheses to explore
+- **experiments/**: Proposals (methods) and results (observations)
+
+See `docs/README.md` for templates and conventions.
+
+## users/
+
+Personal workspaces for notebooks, scratch work, and experiments. Each contributor has their own directory (`users/<name>/`). This keeps personal exploration separate from shared code.
+
+## openspec/
+
+Spec-driven development for code changes. Use OpenSpec when making changes to the codebase—not for research documentation.
