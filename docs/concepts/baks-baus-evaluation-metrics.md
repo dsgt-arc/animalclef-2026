@@ -47,6 +47,8 @@ The open-set recognition problem is fundamentally different from closed-set clas
   - Open-set recognition, out-of-distribution detection, metric learning
   - [docs/concepts/local-feature-matching-for-wildlife.md](local-feature-matching-for-wildlife.md)
   - [docs/concepts/uv-unwrapping-deformable-animals.md](uv-unwrapping-deformable-animals.md)
+  - [docs/concepts/calibration-and-uncertainty-quantification.md](calibration-and-uncertainty-quantification.md)
+  - [docs/concepts/conformal-prediction-open-set-reid.md](conformal-prediction-open-set-reid.md)
 - **Could lead to**: Experiments on threshold selection strategies, loss functions that jointly optimize BAKS/BAUS
 
 ## Notes
