@@ -99,6 +99,7 @@ Image → Surface Normal Estimation → UV Coordinate Prediction → Unwrapped T
   - [docs/concepts/local-feature-matching-for-wildlife.md](local-feature-matching-for-wildlife.md)
   - [docs/concepts/baks-baus-evaluation-metrics.md](baks-baus-evaluation-metrics.md)
   - [docs/concepts/learned-canonical-animal-shapes.md](learned-canonical-animal-shapes.md)
+  - [docs/concepts/training-canonical-animal-models.md](training-canonical-animal-models.md)
 - **Could lead to**: Experiments on lynx subset, comparison of pose-estimation approaches, 3D-Fauna evaluation
 
 ## Notes

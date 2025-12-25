@@ -109,6 +109,7 @@ Canonical 3D shape + deformation model
 - **Related to**:
   - [docs/concepts/uv-unwrapping-deformable-animals.md](uv-unwrapping-deformable-animals.md)
   - [docs/concepts/local-feature-matching-for-wildlife.md](local-feature-matching-for-wildlife.md)
+  - [docs/concepts/training-canonical-animal-models.md](training-canonical-animal-models.md)
 - **Could lead to**: Experiments with 3D-Fauna on lynx, self-supervised canonical learning
 
 ## Notes
@@ -146,28 +147,66 @@ Canonical 3D shape + deformation model
 └─────────────────────────────────────────────────────────────┘
 ```
 
-### 3D-Fauna's SBSM Approach
+### 3D-Fauna's SBSM Architecture (Detailed)
+
+The Semantic Bank of Skinned Models uses a **key-value memory bank** where shapes aren't stored explicitly—instead, learned embeddings get combined via attention:
+
+```
+Memory Bank: K=60 key-value pairs
+├── Keys: (K, 384) — DINO-ViT feature dimension
+└── Values: (K, 128) — shape latent embedding dimension
+```
+
+**Query mechanism:**
+```
+Image → DINO features (384-dim) → cosine similarity with keys → top-10 attention
+                                                                      ↓
+                                              Weighted sum of values → shape embedding (128-dim)
+                                                                      ↓
+                                              Shape decoder MLP → SDF → mesh vertices
+```
 
 ```python
-# Conceptual: Semantic Bank of Skinned Models
-class SBSM:
-    def __init__(self, K=8):
-        # K learned base shapes
-        self.shape_bank = nn.Parameter(torch.randn(K, num_vertices, 3))
-        self.keys = nn.Parameter(torch.randn(K, dino_dim))
+# Actual SBSM implementation (from paper details)
+class SBSM(nn.Module):
+    def __init__(self, K=60, key_dim=384, val_dim=128):
+        super().__init__()
+        # These are LEARNED parameters, not fixed shapes
+        self.keys = nn.Parameter(torch.randn(K, key_dim))
+        self.values = nn.Parameter(torch.randn(K, val_dim))
 
-    def forward(self, image):
-        # Extract DINO features
-        feat = dino_encoder(image)  # [dino_dim]
+    def forward(self, image_features):
+        # image_features: (B, 384) from DINO-ViT
 
-        # Soft attention over base shapes
-        attn = softmax(feat @ self.keys.T)  # [K]
+        # Compute cosine similarity to all keys
+        sim = F.cosine_similarity(
+            image_features.unsqueeze(1),  # (B, 1, 384)
+            self.keys.unsqueeze(0),        # (1, K, 384)
+            dim=-1
+        )  # → (B, K)
 
-        # Weighted combination of base shapes
-        canonical_shape = (attn[:, None, None] * self.shape_bank).sum(0)
+        # Top-k selection (k=10 in practice)
+        topk_sim, topk_idx = sim.topk(10, dim=-1)
+        weights = F.softmax(topk_sim, dim=-1)  # (B, 10)
 
-        return canonical_shape
+        # Weighted combination of selected values
+        selected_values = self.values[topk_idx]  # (B, 10, 128)
+        shape_embedding = (weights.unsqueeze(-1) * selected_values).sum(dim=1)
+
+        return shape_embedding  # → (B, 128) → feeds into shape decoder
+
+# Shape decoder: embedding → SDF field → marching cubes → mesh
+# Also predicts: skinning weights, bone rotations
 ```
+
+**Key insight**: Similar animals cluster via DINO similarity:
+- Zebra ↔ Horse: 0.42 cosine similarity
+- Zebra ↔ Arctic fox: 0.06 cosine similarity
+
+**To add new species**, don't manually add shapes—fine-tune the bank:
+1. Add images of new species to training data
+2. Keys/values will adapt to accommodate new shapes
+3. Or increase K (e.g., K=80) and retrain for more capacity
 
 ### Laplacian Regularization
 
