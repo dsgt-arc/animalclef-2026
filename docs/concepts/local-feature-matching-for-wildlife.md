@@ -65,6 +65,7 @@ Off-the-shelf performance (WildFusion, 17 wildlife datasets):
 ## Connections
 
 - **Based on**:
+  - [docs/references/literature/2025-12-25-animalclef-2025-winner-solutions.md](../references/literature/2025-12-25-animalclef-2025-winner-solutions.md) - Top teams all used global+local fusion
   - [docs/references/literature/2025-12-24-lightglue-superpoint-local-features.md](../references/literature/2025-12-24-lightglue-superpoint-local-features.md)
   - [docs/references/literature/2025-12-24-wildlife-datasets-toolkit.md](../references/literature/2025-12-24-wildlife-datasets-toolkit.md)
 - **Related to**:

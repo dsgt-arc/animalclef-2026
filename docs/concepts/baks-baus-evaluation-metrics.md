@@ -42,7 +42,9 @@ The open-set recognition problem is fundamentally different from closed-set clas
 
 ## Connections
 
-- **Based on**: [docs/references/literature/2025-12-24-animalclef-competition-overview.md](docs/references/literature/2025-12-24-animalclef-competition-overview.md)
+- **Based on**:
+  - [docs/references/literature/2025-12-24-animalclef-competition-overview.md](../references/literature/2025-12-24-animalclef-competition-overview.md)
+  - [docs/references/literature/2025-12-25-animalclef-2025-winner-solutions.md](../references/literature/2025-12-25-animalclef-2025-winner-solutions.md) - 2nd place: 67.42% private score
 - **Related to**:
   - Open-set recognition, out-of-distribution detection, metric learning
   - [docs/concepts/local-feature-matching-for-wildlife.md](local-feature-matching-for-wildlife.md)

@@ -91,6 +91,7 @@ Results: 84% accuracy with calibration vs 76% without.
 ## Connections
 
 - **Based on**:
+  - [docs/references/literature/2025-12-25-animalclef-2025-winner-solutions.md](../references/literature/2025-12-25-animalclef-2025-winner-solutions.md) - WildFusion +21pp, calibration critical
   - [docs/references/literature/2025-12-24-wildlife-datasets-toolkit.md](../references/literature/2025-12-24-wildlife-datasets-toolkit.md)
   - [WildFusion paper](https://arxiv.org/abs/2408.12934)
   - [On Calibration of Modern Neural Networks](https://arxiv.org/abs/1706.04599)
