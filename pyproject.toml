@@ -1,0 +1,27 @@
+[project]
+name = "animalclef-2026"
+version = "0.0.0"
+description = "Evans's workspace"
+requires-python = ">=3.11"
+dependencies = [
+  "luigi",
+  "numpy",
+  "pandas",
+  "timm>=1.0.20",
+  "torch",
+  "torchvision",
+  "typer",
+  "wildlife-datasets",
+  "wildlife-tools",
+  "huggingface-hub",
+  "safetensors",
+  "opencv-python",
+  "kornia",
+  "lightglue",
+]
+
+[tool.uv.sources]
+# Install the latest wildlife-tools (includes WildFusion + gluefactory/LightGlue updates).
+wildlife-tools = { git = "https://github.com/WildlifeDatasets/wildlife-tools" }
+
+
