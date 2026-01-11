@@ -1,77 +1,76 @@
 """
 Quick run examples (from repo root):
 - k-NN baseline (paper defaults: k=1, mu=0.5, isotonic):
-  python visual_eda/workflow/02_wildlife_datasets/inference.py knn \
-    --data-root ~/scratch/ai4animals/visual_eda \
+  python users/evan/inference.py knn \
+    --data-root /projects/esmit61/animalclef-2026/data \
     --extractor megadescriptor-l-384 --similarity cosine --calibration isotonic \
     --k 1 --train-ratio 0.8 --val-ratio-of-test 0.5 --seed 0
 
 - WildFusion (global+locals, shortlist B=300, paper-ish defaults):
-  python visual_eda/workflow/02_wildlife_datasets/inference.py fusion \
-    --data-root ~/scratch/ai4animals/visual_eda \
+  python users/evan/inference.py fusion \
+    --data-root /scratch/animalclef-2026/sharks \
     --priority megadescriptor-l-384 \
     --calibrated megadescriptor-l-384,superpoint-lightglue,disk-lightglue,aliked-lightglue,sift-lightglue,loftr \
     --calibration isotonic --k 1 --budget 300 --mu 0.5 \
     --train-ratio 0.8 --val-ratio-of-test 0.5 --seed 0
 
 - Smaller MegaDescriptor variants (GPU constrained):
-  python visual_eda/workflow/02_wildlife_datasets/inference.py knn \
-    --data-root ~/scratch/ai4animals/visual_eda \
+  python users/evan/inference.py knn \
+    --data-root /scratch/animalclef-2026/sharks \
     --extractor megadescriptor-t-224 --similarity cosine --calibration isotonic \
     --k 1 --train-ratio 0.8 --val-ratio-of-test 0.5 --seed 0
 
 - DINOv3 models (requires timm >= 1.0.20):
   # Small (fastest)
-  python visual_eda/workflow/02_wildlife_datasets/inference.py knn \
-    --data-root ~/scratch/ai4animals/visual_eda \
+  python users/evan/inference.py knn \
+    --data-root /projects/esmit61/animalclef-2026/data \
     --extractor dinov3-vits16 --similarity cosine --calibration isotonic \
-    --k 1 --train-ratio 0.8 --val-ratio-of-test 0.5 --seed 0
+    --k 1 --train-ratio 0.8 --val-ratio-of-test 0.5 --seed 0 --num-workers 3
 
   # Base (balanced speed/quality)
-  python visual_eda/workflow/02_wildlife_datasets/inference.py knn \
-    --data-root ~/scratch/ai4animals/visual_eda \
+  python users/evan/inference.py knn \
+    --data-root /scratch/animalclef-2026/sharks \
     --extractor dinov3-vitb16 --similarity cosine --calibration isotonic \
     --k 1 --train-ratio 0.8 --val-ratio-of-test 0.5 --seed 0
 
   # Huge+ (high quality, GPU intensive)
-  python visual_eda/workflow/02_wildlife_datasets/inference.py knn \
-    --data-root ~/scratch/ai4animals/visual_eda \
+  python users/evan/inference.py knn \
+    --data-root /scratch/animalclef-2026/sharks \
     --extractor dinov3-h+ --similarity cosine --calibration isotonic \
     --k 1 --train-ratio 0.8 --val-ratio-of-test 0.5 --seed 0
 
   # 7B (very slow, batch_size=1, requires lots of VRAM)
-  python visual_eda/workflow/02_wildlife_datasets/inference.py knn \
-    --data-root ~/scratch/ai4animals/visual_eda \
+  python users/evan/inference.py knn \
+    --data-root /projects/esmit61/animalclef-2026/data \
     --extractor dinov3-7b --similarity cosine --calibration isotonic \
     --k 1 --train-ratio 0.8 --val-ratio-of-test 0.5 --seed 0
 
 - WildFusion with DINOv3 as priority model:
-  python visual_eda/workflow/02_wildlife_datasets/inference.py fusion \
-    --data-root ~/scratch/ai4animals/visual_eda \
+  python users/evan/inference.py fusion \
+    --data-root /scratch/animalclef-2026/sharks \
     --priority dinov3-vitb16 \
     --calibrated dinov3-vitb16,superpoint-lightglue,disk-lightglue,aliked-lightglue,sift-lightglue,loftr \
     --calibration isotonic --k 1 --budget 300 --mu 0.5 \
     --train-ratio 0.8 --val-ratio-of-test 0.5 --seed 0
 
 - Tune µ for locals, then reuse in fusion:
-  python visual_eda/workflow/02_wildlife_datasets/inference.py tune-mu \
-    --data-root ~/scratch/ai4animals/visual_eda \
+  python users/evan/inference.py tune-mu \
+    --data-root /scratch/animalclef-2026/sharks \
     --pipelines superpoint-lightglue,disk-lightglue,aliked-lightglue,sift-lightglue,loftr \
     --mu-grid 0.2,0.4,0.5,0.6,0.8 \
     --train-ratio 0.8 --val-ratio-of-test 0.5 --seed 0
-  python visual_eda/workflow/02_wildlife_datasets/inference.py fusion \
-    --data-root ~/scratch/ai4animals/visual_eda \
+  python users/evan/inference.py fusion \
+    --data-root /scratch/animalclef-2026/sharks \
     --priority megadescriptor-l-384 \
     --calibrated megadescriptor-l-384,superpoint-lightglue,disk-lightglue,aliked-lightglue,sift-lightglue,loftr \
     --calibration isotonic --k 1 --budget 300 --mu 0.5 \
-    --tuned-mu ~/scratch/ai4animals/visual_eda/processed/tuning/mu_grid_train0.8_val0.5_seed0.json \
+    --tuned-mu /scratch/animalclef-2026/sharks/processed/tuning/mu_grid_train0.8_val0.5_seed0.json \
     --train-ratio 0.8 --val-ratio-of-test 0.5 --seed 0
 
 - Summarize results:
-  python visual_eda/workflow/02_wildlife_datasets/inference.py summarize \
-    --data-root ~/scratch/ai4animals/visual_eda --pipeline all --sort-by accuracy
+  python users/evan/inference.py summarize \
+    --data-root /scratch/animalclef-2026/sharks --pipeline all --sort-by accuracy
 """
-
 import inspect
 import json
 import os
@@ -352,6 +351,7 @@ class ExtractFeatures(BaseTask):
     split_seed = luigi.IntParameter(default=0)
     max_identities = luigi.IntParameter(default=None)
     max_images_per_identity = luigi.IntParameter(default=None)
+    num_workers = luigi.IntParameter(default=32)
 
     def requires(self):
         return {
@@ -375,7 +375,7 @@ class ExtractFeatures(BaseTask):
             extractor = DeepFeatures(
                 model,
                 device=device,
-                num_workers=32,
+                num_workers=self.num_workers,
                 batch_size=int(cfg["batch"]),
             )
             transform = _megadescriptor_transform(int(cfg["img"]))
@@ -392,7 +392,7 @@ class ExtractFeatures(BaseTask):
             extractor = DeepFeatures(
                 model,
                 device=device,
-                num_workers=32,
+                num_workers=self.num_workers,
                 batch_size=int(cfg["batch"]),
             )
             transform = _timm_eval_transform(model)
@@ -405,7 +405,7 @@ class ExtractFeatures(BaseTask):
                 num_classes=0,
                 pretrained=True,
             )
-            extractor = DeepFeatures(model, device=device, num_workers=32, batch_size=512)
+            extractor = DeepFeatures(model, device=device, num_workers=self.num_workers, batch_size=512)
             transform = _simple_transform(512, IMAGENET_MEAN, IMAGENET_STD)
             return extractor, transform
 
@@ -415,7 +415,7 @@ class ExtractFeatures(BaseTask):
                 num_classes=0,
                 pretrained=True,
             )
-            extractor = DeepFeatures(model, device=device, num_workers=32, batch_size=256)
+            extractor = DeepFeatures(model, device=device, num_workers=self.num_workers, batch_size=256)
             transform = _simple_transform(512, IMAGENET_MEAN, IMAGENET_STD)
             return extractor, transform
 
@@ -425,7 +425,7 @@ class ExtractFeatures(BaseTask):
                 num_classes=0,
                 pretrained=True,
             )
-            extractor = DeepFeatures(model, device=device, num_workers=32, batch_size=128)
+            extractor = DeepFeatures(model, device=device, num_workers=self.num_workers, batch_size=128)
             transform = _simple_transform(512, IMAGENET_MEAN, IMAGENET_STD)
             return extractor, transform
 
@@ -436,7 +436,7 @@ class ExtractFeatures(BaseTask):
                 num_classes=0,
                 pretrained=True,
             )
-            extractor = DeepFeatures(model, device=device, num_workers=32, batch_size=512)
+            extractor = DeepFeatures(model, device=device, num_workers=self.num_workers, batch_size=512)
             # IMPORTANT: CLIP normalization != ImageNet
             transform = _simple_transform(224, CLIP_MEAN, CLIP_STD)
             return extractor, transform
@@ -445,7 +445,7 @@ class ExtractFeatures(BaseTask):
         if name == "superpoint":
             extractor = SuperPointExtractor(
                 device=device,
-                num_workers=32,
+                num_workers=self.num_workers,
                 max_num_keypoints=512,
                 force_num_keypoints=True,
                 detection_threshold=0.0,
@@ -456,7 +456,7 @@ class ExtractFeatures(BaseTask):
         if name == "disk":
             extractor = DiskExtractor(
                 device=device,
-                num_workers=32,
+                num_workers=self.num_workers,
                 max_num_keypoints=512,
                 force_num_keypoints=True,
                 detection_threshold=0.0,
@@ -467,7 +467,7 @@ class ExtractFeatures(BaseTask):
         if name == "aliked":
             extractor = AlikedExtractor(
                 device=device,
-                num_workers=32,
+                num_workers=self.num_workers,
                 max_num_keypoints=512,
                 force_num_keypoints=True,
                 detection_threshold=0.0,
@@ -545,6 +545,7 @@ class CalculateSimilarity(BaseTask):
     mu = luigi.FloatParameter(default=0.5)
     max_identities = luigi.IntParameter(default=None)
     max_images_per_identity = luigi.IntParameter(default=None)
+    num_workers = luigi.IntParameter(default=32)
 
     def requires(self):
         return ExtractFeatures(
@@ -555,6 +556,7 @@ class CalculateSimilarity(BaseTask):
             split_seed=self.split_seed,
             max_identities=self.max_identities,
             max_images_per_identity=self.max_images_per_identity,
+            num_workers=self.num_workers,
         )
 
     def run(self):
@@ -626,6 +628,7 @@ class EvaluateModel(BaseTask):
     mu = luigi.FloatParameter(default=0.5)
     max_identities = luigi.IntParameter(default=None)
     max_images_per_identity = luigi.IntParameter(default=None)
+    num_workers = luigi.IntParameter(default=32)
 
     def _validate_combination(self):
         global_extractors = [
@@ -696,6 +699,7 @@ class EvaluateModel(BaseTask):
                 split_seed=self.split_seed,
                 max_identities=self.max_identities,
                 max_images_per_identity=self.max_images_per_identity,
+                num_workers=self.num_workers,
             ),
             "similarity": CalculateSimilarity(
                 data_root=self.data_root,
@@ -707,6 +711,7 @@ class EvaluateModel(BaseTask):
                 mu=self.mu,
                 max_identities=self.max_identities,
                 max_images_per_identity=self.max_images_per_identity,
+                num_workers=self.num_workers,
             ),
         }
 
@@ -794,6 +799,7 @@ class EvaluateWildFusion(BaseTask):
     max_images_per_identity = luigi.IntParameter(default=None)
     mu = luigi.FloatParameter(default=0.5)
     tuned_mu_path = luigi.Parameter(default=None)
+    num_workers = luigi.IntParameter(default=32)
 
     def requires(self):
         return {
@@ -807,7 +813,7 @@ class EvaluateWildFusion(BaseTask):
         }
 
     @staticmethod
-    def build_pipeline(extractor_name, calibration_obj, mu=0.5, device=None):
+    def build_pipeline(extractor_name, calibration_obj, mu=0.5, device=None, num_workers=32):
         """Factory for SimilarityPipeline objects used by WildFusion."""
         device = device or _device()
         name = _canonical_extractor(extractor_name)
@@ -817,7 +823,7 @@ class EvaluateWildFusion(BaseTask):
         if name in MEGADESC_MODELS:
             cfg = MEGADESC_MODELS[name]
             model = timm.create_model(str(cfg["hf_id"]), num_classes=0, pretrained=True)
-            extractor = DeepFeatures(model, device=device, num_workers=32, batch_size=int(cfg["batch"]))
+            extractor = DeepFeatures(model, device=device, num_workers=num_workers, batch_size=int(cfg["batch"]))
             transform = _megadescriptor_transform(int(cfg["img"]))
             matcher = CosineSimilarity()
             return SimilarityPipeline(matcher=matcher, extractor=extractor, calibration=calibration_obj, transform=transform)
@@ -833,7 +839,7 @@ class EvaluateWildFusion(BaseTask):
             extractor = DeepFeatures(
                 model,
                 device=device,
-                num_workers=32,
+                num_workers=num_workers,
                 batch_size=int(cfg["batch"]),
             )
             transform = _timm_eval_transform(model)
@@ -844,7 +850,7 @@ class EvaluateWildFusion(BaseTask):
             model = timm.create_model(
                 "hf-hub:timm/vit_small_patch14_dinov2.lvd142m", num_classes=0, pretrained=True
             )
-            extractor = DeepFeatures(model, device=device, num_workers=32, batch_size=512)
+            extractor = DeepFeatures(model, device=device, num_workers=num_workers, batch_size=512)
             transform = _simple_transform(512, IMAGENET_MEAN, IMAGENET_STD)
             matcher = CosineSimilarity()
             return SimilarityPipeline(matcher=matcher, extractor=extractor, calibration=calibration_obj, transform=transform)
@@ -853,7 +859,7 @@ class EvaluateWildFusion(BaseTask):
             model = timm.create_model(
                 "hf-hub:timm/vit_base_patch14_dinov2.lvd142m", num_classes=0, pretrained=True
             )
-            extractor = DeepFeatures(model, device=device, num_workers=32, batch_size=256)
+            extractor = DeepFeatures(model, device=device, num_workers=num_workers, batch_size=256)
             transform = _simple_transform(512, IMAGENET_MEAN, IMAGENET_STD)
             matcher = CosineSimilarity()
             return SimilarityPipeline(matcher=matcher, extractor=extractor, calibration=calibration_obj, transform=transform)
@@ -862,7 +868,7 @@ class EvaluateWildFusion(BaseTask):
             model = timm.create_model(
                 "hf-hub:timm/vit_large_patch14_dinov2.lvd142m", num_classes=0, pretrained=True
             )
-            extractor = DeepFeatures(model, device=device, num_workers=32, batch_size=128)
+            extractor = DeepFeatures(model, device=device, num_workers=num_workers, batch_size=128)
             transform = _simple_transform(512, IMAGENET_MEAN, IMAGENET_STD)
             matcher = CosineSimilarity()
             return SimilarityPipeline(matcher=matcher, extractor=extractor, calibration=calibration_obj, transform=transform)
@@ -871,7 +877,7 @@ class EvaluateWildFusion(BaseTask):
             model = timm.create_model(
                 "hf-hub:timm/vit_base_patch32_clip_224.openai", num_classes=0, pretrained=True
             )
-            extractor = DeepFeatures(model, device=device, num_workers=32, batch_size=512)
+            extractor = DeepFeatures(model, device=device, num_workers=num_workers, batch_size=512)
             transform = _simple_transform(224, CLIP_MEAN, CLIP_STD)
             matcher = CosineSimilarity()
             return SimilarityPipeline(matcher=matcher, extractor=extractor, calibration=calibration_obj, transform=transform)
@@ -879,7 +885,7 @@ class EvaluateWildFusion(BaseTask):
         # --- Local pipelines ---
         if name == "superpoint-lightglue":
             extractor = SuperPointExtractor(
-                device=device, num_workers=32, max_num_keypoints=512, force_num_keypoints=True, detection_threshold=0.0
+                device=device, num_workers=num_workers, max_num_keypoints=512, force_num_keypoints=True, detection_threshold=0.0
             )
             transform = T.Compose([T.Resize(size=(512, 512)), T.ToTensor()])
             matcher = MatchLightGlue(
@@ -905,7 +911,7 @@ class EvaluateWildFusion(BaseTask):
 
         if name == "aliked-lightglue":
             extractor = AlikedExtractor(
-                device=device, num_workers=32, max_num_keypoints=512, force_num_keypoints=True, detection_threshold=0.0
+                device=device, num_workers=num_workers, max_num_keypoints=512, force_num_keypoints=True, detection_threshold=0.0
             )
             transform = T.Compose([T.Resize(size=(512, 512)), T.ToTensor()])
             matcher = MatchLightGlue(
@@ -919,7 +925,7 @@ class EvaluateWildFusion(BaseTask):
 
         if name == "disk-lightglue":
             extractor = DiskExtractor(
-                device=device, num_workers=32, max_num_keypoints=512, force_num_keypoints=True, detection_threshold=0.0
+                device=device, num_workers=num_workers, max_num_keypoints=512, force_num_keypoints=True, detection_threshold=0.0
             )
             transform = T.Compose([T.Resize(size=(512, 512)), T.ToTensor()])
             matcher = MatchLightGlue(
@@ -1012,6 +1018,7 @@ class EvaluateWildFusion(BaseTask):
             calibration_obj=None,
             mu=mu_map.get(self.priority_extractor, self.mu),
             device=device,
+            num_workers=self.num_workers,
         )
 
         calibrated_pipelines_list = []
@@ -1025,6 +1032,7 @@ class EvaluateWildFusion(BaseTask):
                     calibration_obj=make_calibrator() if self.calibration_name != "none" else None,
                     mu=mu_value,
                     device=device,
+                    num_workers=self.num_workers,
                 )
             )
 
@@ -1037,6 +1045,7 @@ class EvaluateWildFusion(BaseTask):
                     calibration_obj=make_calibrator() if self.calibration_name != "none" else None,
                     mu=mu_map.get(self.priority_extractor, self.mu),
                     device=device,
+                    num_workers=self.num_workers,
                 )
             )
 
@@ -1157,6 +1166,7 @@ class TuneMu(BaseTask):
     max_identities = luigi.IntParameter(default=None)
     max_images_per_identity = luigi.IntParameter(default=None)
     k = luigi.IntParameter(default=1)
+    num_workers = luigi.IntParameter(default=32)
 
     def requires(self):
         return {
@@ -1212,6 +1222,7 @@ class TuneMu(BaseTask):
                 calibration_obj=None,
                 mu=tuple(mu_grid),
                 device=device,
+                num_workers=self.num_workers,
             )
             scores = pipeline(dataset_val, dataset_train)
             if isinstance(scores, dict):
@@ -1342,6 +1353,7 @@ def knn(
     split_seed: int = typer.Option(0, "--seed", help="Split seed"),
     max_identities: int = typer.Option(None, "--max-identities", help="Limit to N most common identities (for faster training)"),
     max_images: int = typer.Option(None, "--max-images", help="Limit to N images per identity (reduces dataset size)"),
+    num_workers: int = typer.Option(32, "--num-workers", help="Number of data loading workers"),
 ):
     """Run basic k-NN classification pipeline."""
     typer.echo("=" * 80)
@@ -1360,6 +1372,7 @@ def knn(
         f"(final val share {test_pool * val_ratio_of_test:.2f}, test share {test_pool * (1 - val_ratio_of_test):.2f})"
     )
     typer.echo(f"Split Seed:           {split_seed}")
+    typer.echo(f"Num Workers:          {num_workers}")
     typer.echo("=" * 80)
 
     luigi.build(
@@ -1376,6 +1389,7 @@ def knn(
                 split_seed=split_seed,
                 max_identities=max_identities,
                 max_images_per_identity=max_images,
+                num_workers=num_workers,
             )
         ],
         local_scheduler=True,
@@ -1401,6 +1415,7 @@ def fusion(
     split_seed: int = typer.Option(0, "--seed", help="Split seed"),
     max_identities: int = typer.Option(None, "--max-identities", help="Limit to N most common identities (for faster training)"),
     max_images_per_identity: int = typer.Option(None, "--max-images", help="Limit to N images per identity (reduces dataset size)"),
+    num_workers: int = typer.Option(32, "--num-workers", help="Number of data loading workers"),
 ):
     """Run WildFusion multi-pipeline system."""
     calibrated_extractors = [x.strip() for x in calibrated.split(",")]
@@ -1422,6 +1437,7 @@ def fusion(
         f"(final val share {test_pool * val_ratio_of_test:.2f}, test share {test_pool * (1 - val_ratio_of_test):.2f})"
     )
     typer.echo(f"Split Seed:           {split_seed}")
+    typer.echo(f"Num Workers:          {num_workers}")
     typer.secho("\n" + "=" * 80 + "\n", fg=typer.colors.CYAN)
 
     luigi.build(
@@ -1440,6 +1456,7 @@ def fusion(
                 split_seed=split_seed,
                 max_identities=max_identities,
                 max_images_per_identity=max_images_per_identity,
+                num_workers=num_workers,
             )
         ],
         local_scheduler=True,
@@ -1462,6 +1479,7 @@ def tune_mu(
     max_identities: int = typer.Option(None, "--max-identities", help="Limit to N most common identities"),
     max_images: int = typer.Option(None, "--max-images", help="Limit to N images per identity"),
     k: int = typer.Option(1, "--k", help="k for k-NN accuracy during tuning"),
+    num_workers: int = typer.Option(32, "--num-workers", help="Number of data loading workers"),
 ):
     """Tune µ thresholds on val vs. train for local pipelines."""
     pipelines_list = [x.strip() for x in pipelines.split(",")]
@@ -1473,6 +1491,7 @@ def tune_mu(
     typer.echo(f"Train ratio:          {train_ratio}")
     typer.echo(f"Val ratio of test:    {val_ratio_of_test}")
     typer.echo(f"Split seed:           {split_seed}")
+    typer.echo(f"Num Workers:          {num_workers}")
 
     luigi.build(
         [
@@ -1486,6 +1505,7 @@ def tune_mu(
                 max_identities=max_identities,
                 max_images_per_identity=max_images,
                 k=k,
+                num_workers=num_workers,
             )
         ],
         local_scheduler=True,
