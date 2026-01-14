@@ -8,7 +8,7 @@ Quick run examples (from repo root):
 
 - WildFusion (global+locals, shortlist B=300, paper-ish defaults):
   python users/evan/inference.py fusion \
-    --data-root /scratch/animalclef-2026/sharks \
+    --data-root /projects/esmit61/animalclef-2026/data \
     --priority megadescriptor-l-384 \
     --calibrated megadescriptor-l-384,superpoint-lightglue,disk-lightglue,aliked-lightglue,sift-lightglue,loftr \
     --calibration isotonic --k 1 --budget 300 --mu 0.5 \
@@ -75,6 +75,8 @@ import inspect
 import json
 import os
 import pickle
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -205,6 +207,70 @@ DINOV3_ALIASES = {
     "dinov3-huge": "dinov3-vith16plus",
     "dinov3-7b": "dinov3-vit7b16",
 }
+
+
+# -----------------------------------------------------------------------------
+# Timing utilities (research/experiments)
+# -----------------------------------------------------------------------------
+
+def _cuda_sync_if_available(enabled: bool) -> None:
+    """Synchronize CUDA to make wall-clock timings reflect async GPU work."""
+    if enabled and torch.cuda.is_available():
+        torch.cuda.synchronize()
+
+
+class TimingRecorder:
+    """
+    Lightweight timing recorder for research runs.
+    Uses perf_counter wall time; optionally CUDA-syncs around blocks for GPU correctness.
+    """
+
+    def __init__(self, sync_cuda: Optional[bool] = None):
+        self.sync_cuda = torch.cuda.is_available() if sync_cuda is None else bool(sync_cuda)
+        self.meta: Dict[str, object] = {}
+        self.timings: List[Dict[str, object]] = []
+
+    @contextmanager
+    def block(self, name: str):
+        rec: Dict[str, object] = {"name": name}
+        _cuda_sync_if_available(self.sync_cuda)
+        t0 = time.perf_counter()
+        c0 = time.process_time()
+        try:
+            yield rec
+        finally:
+            _cuda_sync_if_available(self.sync_cuda)
+            rec["wall_s"] = float(time.perf_counter() - t0)
+            rec["cpu_s"] = float(time.process_time() - c0)
+            self.timings.append(rec)
+
+    def total_wall_s(self) -> float:
+        for r in self.timings:
+            if r.get("name") == "total" and isinstance(r.get("wall_s"), (float, int)):
+                return float(r["wall_s"])
+        return float(sum(float(r.get("wall_s") or 0.0) for r in self.timings))
+
+    def as_dict(self) -> Dict[str, object]:
+        return {
+            "meta": self.meta,
+            "timings": self.timings,
+            "total_wall_s": self.total_wall_s(),
+        }
+
+
+def _timing_json_path_for_output(output_path: str) -> str:
+    p = Path(output_path)
+    if p.suffix:
+        return str(p.with_name(p.stem + "_timing.json"))
+    return str(p.with_name(p.name + "_timing.json"))
+
+
+def _write_timing_json(output_path: str, payload: Dict[str, object]) -> str:
+    timing_path = _timing_json_path_for_output(output_path)
+    Path(timing_path).parent.mkdir(parents=True, exist_ok=True)
+    with open(timing_path, "w") as f:
+        json.dump(payload, f, indent=2)
+    return timing_path
 
 
 def _canonical_extractor(name: str) -> str:
@@ -487,42 +553,79 @@ class ExtractFeatures(BaseTask):
         raise ValueError(f"Unknown extractor_name: {self.extractor_name} (canonical: {name})")
 
     def run(self):
-        with open(self.input()["data"].path, "rb") as f:
-            metadata = pickle.load(f)
-        with open(self.input()["splits"].path, "rb") as f:
-            splits_idx = pickle.load(f)
+        timing = TimingRecorder()
+        timing.meta = {
+            "task": "ExtractFeatures",
+            "data_root": str(self.data_root),
+            "extractor": _canonical_extractor(self.extractor_name),
+            "device": _device(),
+            "num_workers": int(self.num_workers),
+            "train_ratio": float(self.train_ratio),
+            "val_ratio_of_test": float(self.val_ratio_of_test),
+            "split_seed": int(self.split_seed),
+            "max_identities": None if self.max_identities is None else int(self.max_identities),
+            "max_images_per_identity": None
+            if self.max_images_per_identity is None
+            else int(self.max_images_per_identity),
+            "sync_cuda": bool(timing.sync_cuda),
+            "started_at_unix": float(time.time()),
+        }
 
-        df_train = metadata.df.loc[splits_idx["idx_train"]]
-        df_val = metadata.df.loc[splits_idx["idx_val"]]
-        df_test = metadata.df.loc[splits_idx["idx_test"]]
+        with timing.block("total"):
+            with open(self.input()["data"].path, "rb") as f:
+                metadata = pickle.load(f)
+            with open(self.input()["splits"].path, "rb") as f:
+                splits_idx = pickle.load(f)
 
-        if self.max_identities is not None:
-            top_identities = (
-                df_train[metadata.col_label]
-                .value_counts()
-                .head(self.max_identities)
-                .index.tolist()
+            df_train = metadata.df.loc[splits_idx["idx_train"]]
+            df_val = metadata.df.loc[splits_idx["idx_val"]]
+            df_test = metadata.df.loc[splits_idx["idx_test"]]
+
+            if self.max_identities is not None:
+                top_identities = (
+                    df_train[metadata.col_label]
+                    .value_counts()
+                    .head(self.max_identities)
+                    .index.tolist()
+                )
+                df_train = df_train[df_train[metadata.col_label].isin(top_identities)]
+                df_val = df_val[df_val[metadata.col_label].isin(top_identities)]
+                df_test = df_test[df_test[metadata.col_label].isin(top_identities)]
+
+            if self.max_images_per_identity is not None:
+                df_train = df_train.groupby(metadata.col_label).head(self.max_images_per_identity)
+                df_val = df_val.groupby(metadata.col_label).head(self.max_images_per_identity)
+                df_test = df_test.groupby(metadata.col_label).head(self.max_images_per_identity)
+
+            timing.meta.update(
+                {
+                    "n_train": int(len(df_train)),
+                    "n_val": int(len(df_val)),
+                    "n_test": int(len(df_test)),
+                    "n_train_identities": int(df_train[metadata.col_label].nunique()),
+                }
             )
-            df_train = df_train[df_train[metadata.col_label].isin(top_identities)]
-            df_val = df_val[df_val[metadata.col_label].isin(top_identities)]
-            df_test = df_test[df_test[metadata.col_label].isin(top_identities)]
 
-        if self.max_images_per_identity is not None:
-            df_train = df_train.groupby(metadata.col_label).head(self.max_images_per_identity)
-            df_val = df_val.groupby(metadata.col_label).head(self.max_images_per_identity)
-            df_test = df_test.groupby(metadata.col_label).head(self.max_images_per_identity)
+            with timing.block("build_extractor_and_transform"):
+                extractor, transform = self.get_extractor_and_transform()
 
-        extractor, transform = self.get_extractor_and_transform()
+            datasets_out = {}
+            features_out = {}
+            for split, df in [("train", df_train), ("val", df_val), ("test", df_test)]:
+                with timing.block(f"extract_features_{split}") as rec:
+                    rec["n_images"] = int(len(df))
+                    rec["n_identities"] = int(df[metadata.col_label].nunique())
+                    dataset = ImageDataset(df, metadata.root, transform=transform)
+                    datasets_out[f"labels_{split}"] = dataset.labels_string
+                    features_out[f"features_{split}"] = extractor(dataset)
 
-        datasets_out = {}
-        features_out = {}
-        for split, df in [("train", df_train), ("val", df_val), ("test", df_test)]:
-            dataset = ImageDataset(df, metadata.root, transform=transform)
-            datasets_out[f"labels_{split}"] = dataset.labels_string
-            features_out[f"features_{split}"] = extractor(dataset)
+            with open(self.output().path, "wb") as f:
+                pickle.dump({**datasets_out, **features_out}, f)
 
-        with open(self.output().path, "wb") as f:
-            pickle.dump({**datasets_out, **features_out}, f)
+        timing.meta["ended_at_unix"] = float(time.time())
+        timing.meta["output_path"] = self.output().path
+        timing_path = _write_timing_json(self.output().path, timing.as_dict())
+        print(f"[Timing] wrote {timing_path}")
 
     def output(self):
         split_suffix = f"_tr{self.train_ratio}_val{self.val_ratio_of_test}_seed{self.split_seed}"
@@ -560,45 +663,87 @@ class CalculateSimilarity(BaseTask):
         )
 
     def run(self):
-        with open(self.input().path, "rb") as f:
-            features = pickle.load(f)
+        timing = TimingRecorder()
+        timing.meta = {
+            "task": "CalculateSimilarity",
+            "data_root": str(self.data_root),
+            "extractor": _canonical_extractor(self.extractor_name),
+            "similarity": str(self.similarity_name),
+            "mu": float(self.mu),
+            "device": _device(),
+            "num_workers": int(self.num_workers),
+            "train_ratio": float(self.train_ratio),
+            "val_ratio_of_test": float(self.val_ratio_of_test),
+            "split_seed": int(self.split_seed),
+            "max_identities": None if self.max_identities is None else int(self.max_identities),
+            "max_images_per_identity": None
+            if self.max_images_per_identity is None
+            else int(self.max_images_per_identity),
+            "sync_cuda": bool(timing.sync_cuda),
+            "started_at_unix": float(time.time()),
+        }
 
-        if self.similarity_name == "cosine":
-            sim_func = CosineSimilarity()
-            cal_sim = sim_func(features["features_val"], features["features_train"])
-            eval_sim = sim_func(features["features_test"], features["features_train"])
-        elif self.similarity_name == "lightglue":
-            device = _device()
-            # extractor_name must be local feature type: superpoint/disk/aliked/sift
-            local_name = _canonical_extractor(self.extractor_name)
+        with timing.block("total"):
+            with open(self.input().path, "rb") as f:
+                features = pickle.load(f)
 
-            matcher = MatchLightGlue(
-                features=local_name,
-                device=device,
-                batch_size=256,
-                init_threshold=0.0,
-                collector=CollectCounts(thresholds=(self.mu,)),
-            )
+            if "labels_train" in features:
+                timing.meta.update(
+                    {
+                        "n_train": int(len(features["labels_train"])),
+                        "n_val": int(len(features["labels_val"])),
+                        "n_test": int(len(features["labels_test"])),
+                    }
+                )
 
-            def _extract_counts(sim_matrix):
-                if isinstance(sim_matrix, dict):
-                    if self.mu in sim_matrix:
-                        return sim_matrix[self.mu]
-                    for key in sim_matrix:
-                        if str(key) == str(self.mu):
-                            return sim_matrix[key]
-                    return list(sim_matrix.values())[0]
-                return sim_matrix
+            if self.similarity_name == "cosine":
+                sim_func = CosineSimilarity()
+                with timing.block("sim_val_train"):
+                    cal_sim = sim_func(features["features_val"], features["features_train"])
+                with timing.block("sim_test_train"):
+                    eval_sim = sim_func(features["features_test"], features["features_train"])
+            elif self.similarity_name == "lightglue":
+                device = _device()
+                # extractor_name must be local feature type: superpoint/disk/aliked/sift
+                local_name = _canonical_extractor(self.extractor_name)
+                timing.meta.update({"local_features": local_name, "device": device})
 
-            cal_sim_raw = matcher(features["features_val"], features["features_train"])
-            eval_sim_raw = matcher(features["features_test"], features["features_train"])
-            cal_sim = _extract_counts(cal_sim_raw)
-            eval_sim = _extract_counts(eval_sim_raw)
-        else:
-            raise ValueError(f"Unknown similarity_name: {self.similarity_name}")
+                with timing.block("init_matcher"):
+                    matcher = MatchLightGlue(
+                        features=local_name,
+                        device=device,
+                        batch_size=256,
+                        init_threshold=0.0,
+                        collector=CollectCounts(thresholds=(self.mu,)),
+                    )
 
-        with open(self.output().path, "wb") as f:
-            pickle.dump({"cal_sim": cal_sim, "eval_sim": eval_sim}, f)
+                def _extract_counts(sim_matrix):
+                    if isinstance(sim_matrix, dict):
+                        if self.mu in sim_matrix:
+                            return sim_matrix[self.mu]
+                        for key in sim_matrix:
+                            if str(key) == str(self.mu):
+                                return sim_matrix[key]
+                        return list(sim_matrix.values())[0]
+                    return sim_matrix
+
+                with timing.block("match_val_train"):
+                    cal_sim_raw = matcher(features["features_val"], features["features_train"])
+                with timing.block("match_test_train"):
+                    eval_sim_raw = matcher(features["features_test"], features["features_train"])
+
+                cal_sim = _extract_counts(cal_sim_raw)
+                eval_sim = _extract_counts(eval_sim_raw)
+            else:
+                raise ValueError(f"Unknown similarity_name: {self.similarity_name}")
+
+            with open(self.output().path, "wb") as f:
+                pickle.dump({"cal_sim": cal_sim, "eval_sim": eval_sim}, f)
+
+        timing.meta["ended_at_unix"] = float(time.time())
+        timing.meta["output_path"] = self.output().path
+        timing_path = _write_timing_json(self.output().path, timing.as_dict())
+        print(f"[Timing] wrote {timing_path}")
 
     def output(self):
         split_suffix = f"_tr{self.train_ratio}_val{self.val_ratio_of_test}_seed{self.split_seed}"
@@ -716,34 +861,68 @@ class EvaluateModel(BaseTask):
         }
 
     def run(self):
-        with open(self.input()["features"].path, "rb") as f:
-            features = pickle.load(f)
-        with open(self.input()["similarity"].path, "rb") as f:
-            similarity = pickle.load(f)
+        timing = TimingRecorder()
+        timing.meta = {
+            "task": "EvaluateModel",
+            "data_root": str(self.data_root),
+            "extractor": _canonical_extractor(self.extractor_name),
+            "similarity": str(self.similarity_name),
+            "calibration": str(self.calibration_name),
+            "k": int(self.k),
+            "mu": float(self.mu),
+            "device": _device(),
+            "num_workers": int(self.num_workers),
+            "train_ratio": float(self.train_ratio),
+            "val_ratio_of_test": float(self.val_ratio_of_test),
+            "split_seed": int(self.split_seed),
+            "max_identities": None if self.max_identities is None else int(self.max_identities),
+            "max_images_per_identity": None
+            if self.max_images_per_identity is None
+            else int(self.max_images_per_identity),
+            "sync_cuda": bool(timing.sync_cuda),
+            "started_at_unix": float(time.time()),
+        }
 
-        eval_sim = similarity["eval_sim"]
-        cal_sim = similarity["cal_sim"]
+        with timing.block("total"):
+            with open(self.input()["features"].path, "rb") as f:
+                features = pickle.load(f)
+            with open(self.input()["similarity"].path, "rb") as f:
+                similarity = pickle.load(f)
 
-        if self.calibration_name != "none":
-            if self.calibration_name == "isotonic":
-                calibrator = IsotonicCalibration()
-            elif self.calibration_name == "logistic":
-                calibrator = LogisticCalibration()
-            else:
-                raise ValueError(f"Unknown calibration_name: {self.calibration_name}")
+            timing.meta.update(
+                {
+                    "n_train": int(len(features["labels_train"])),
+                    "n_val": int(len(features["labels_val"])),
+                    "n_test": int(len(features["labels_test"])),
+                }
+            )
 
-            hits = features["labels_val"][:, None] == features["labels_train"][None, :]
-            calibrator.fit(cal_sim.flatten(), hits.flatten())
-            eval_sim = calibrator.predict(eval_sim)
+            eval_sim = similarity["eval_sim"]
+            cal_sim = similarity["cal_sim"]
 
-        classifier = KnnClassifier(k=self.k, database_labels=features["labels_train"])
-        predictions = classifier(eval_sim)
-        accuracy = np.mean(features["labels_test"] == predictions)
+            if self.calibration_name != "none":
+                with timing.block("calibration_fit_predict"):
+                    if self.calibration_name == "isotonic":
+                        calibrator = IsotonicCalibration()
+                    elif self.calibration_name == "logistic":
+                        calibrator = LogisticCalibration()
+                    else:
+                        raise ValueError(f"Unknown calibration_name: {self.calibration_name}")
 
-        hits_test = features["labels_test"][:, None] == features["labels_train"][None, :]
-        ece = reliability_diagram(eval_sim.flatten(), hits_test.flatten(), skip_plot=True)
+                    hits = features["labels_val"][:, None] == features["labels_train"][None, :]
+                    calibrator.fit(cal_sim.flatten(), hits.flatten())
+                    eval_sim = calibrator.predict(eval_sim)
 
-        results = {
+            with timing.block("knn_predict"):
+                classifier = KnnClassifier(k=self.k, database_labels=features["labels_train"])
+                predictions = classifier(eval_sim)
+                accuracy = np.mean(features["labels_test"] == predictions)
+
+            with timing.block("ece"):
+                hits_test = features["labels_test"][:, None] == features["labels_train"][None, :]
+                ece = reliability_diagram(eval_sim.flatten(), hits_test.flatten(), skip_plot=True)
+
+            results = {
             "extractor": _canonical_extractor(self.extractor_name),
             "similarity": self.similarity_name,
             "calibration": self.calibration_name,
@@ -756,8 +935,13 @@ class EvaluateModel(BaseTask):
             "ece": float(ece),
         }
 
-        with self.output().open("w") as f:
-            json.dump(results, f, indent=2)
+            with self.output().open("w") as f:
+                json.dump(results, f, indent=2)
+
+        timing.meta["ended_at_unix"] = float(time.time())
+        timing.meta["output_path"] = self.output().path
+        timing_path = _write_timing_json(self.output().path, timing.as_dict())
+        print(f"[Timing] wrote {timing_path}")
 
     def output(self):
         split_suffix = f"_tr{self.train_ratio}_val{self.val_ratio_of_test}_seed{self.split_seed}"
@@ -980,154 +1164,215 @@ class EvaluateWildFusion(BaseTask):
         return WildFusion(**kwargs)
 
     def run(self):
-        mu_map: Dict[str, float] = {}
-        if self.tuned_mu_path:
-            try:
-                with open(Path(self.tuned_mu_path).expanduser()) as f:
-                    raw_map = json.load(f)
-                for name, value in raw_map.items():
-                    if isinstance(value, dict) and "best_mu" in value:
-                        mu_map[name] = float(value["best_mu"])
-                    else:
-                        try:
-                            mu_map[name] = float(value)
-                        except (TypeError, ValueError):
-                            continue
-            except FileNotFoundError:
-                print(f"[TuneMu] File not found at {self.tuned_mu_path}; using default mu={self.mu}")
+        B_value = None if not self.B or self.B <= 0 else int(self.B)
+        timing = TimingRecorder()
+        timing.meta = {
+            "task": "EvaluateWildFusion",
+            "data_root": str(self.data_root),
+            "priority_extractor": _canonical_extractor(self.priority_extractor),
+            "calibrated_extractors": list(self.calibrated_extractors),
+            "calibration": str(self.calibration_name),
+            "k": int(self.k),
+            "B": B_value,
+            "mu_default": float(self.mu),
+            "tuned_mu_path": None if self.tuned_mu_path is None else str(self.tuned_mu_path),
+            "device": _device(),
+            "num_workers": int(self.num_workers),
+            "train_ratio": float(self.train_ratio),
+            "val_ratio_of_test": float(self.val_ratio_of_test),
+            "split_seed": int(self.split_seed),
+            "max_identities": None if self.max_identities is None else int(self.max_identities),
+            "max_images_per_identity": None
+            if self.max_images_per_identity is None
+            else int(self.max_images_per_identity),
+            "sync_cuda": bool(timing.sync_cuda),
+            "started_at_unix": float(time.time()),
+        }
 
-        with open(self.input()["data"].path, "rb") as f:
-            metadata = pickle.load(f)
-        with open(self.input()["splits"].path, "rb") as f:
-            splits_idx = pickle.load(f)
+        with timing.block("total"):
+            mu_map: Dict[str, float] = {}
+            if self.tuned_mu_path:
+                with timing.block("load_tuned_mu"):
+                    try:
+                        with open(Path(self.tuned_mu_path).expanduser()) as f:
+                            raw_map = json.load(f)
+                        for name, value in raw_map.items():
+                            if isinstance(value, dict) and "best_mu" in value:
+                                mu_map[name] = float(value["best_mu"])
+                            else:
+                                try:
+                                    mu_map[name] = float(value)
+                                except (TypeError, ValueError):
+                                    continue
+                    except FileNotFoundError:
+                        print(f"[TuneMu] File not found at {self.tuned_mu_path}; using default mu={self.mu}")
 
-        device = _device()
+            timing.meta["mu_map"] = mu_map
 
-        def make_calibrator():
-            if self.calibration_name == "isotonic":
-                return IsotonicCalibration()
-            if self.calibration_name == "logistic":
-                return LogisticCalibration()
-            if self.calibration_name == "none":
-                return None
-            raise ValueError(f"Unknown calibration_name: {self.calibration_name}")
+            with timing.block("load_metadata_and_splits"):
+                with open(self.input()["data"].path, "rb") as f:
+                    metadata = pickle.load(f)
+                with open(self.input()["splits"].path, "rb") as f:
+                    splits_idx = pickle.load(f)
 
-        # Priority (shortlist) pipeline: usually uncalibrated for ranking
-        priority_pipeline = self.build_pipeline(
-            self.priority_extractor,
-            calibration_obj=None,
-            mu=mu_map.get(self.priority_extractor, self.mu),
-            device=device,
-            num_workers=self.num_workers,
-        )
+            device = _device()
+            timing.meta["device"] = device
 
-        calibrated_pipelines_list = []
-        calibrated_names = []
-        for extractor_name in self.calibrated_extractors:
-            mu_value = mu_map.get(extractor_name, self.mu)
-            calibrated_names.append(extractor_name)
-            calibrated_pipelines_list.append(
-                self.build_pipeline(
-                    extractor_name,
-                    calibration_obj=make_calibrator() if self.calibration_name != "none" else None,
-                    mu=mu_value,
-                    device=device,
-                    num_workers=self.num_workers,
-                )
-            )
+            def make_calibrator():
+                if self.calibration_name == "isotonic":
+                    return IsotonicCalibration()
+                if self.calibration_name == "logistic":
+                    return LogisticCalibration()
+                if self.calibration_name == "none":
+                    return None
+                raise ValueError(f"Unknown calibration_name: {self.calibration_name}")
 
-        # Ensure priority extractor is also part of calibrated fusion set unless already included
-        if self.priority_extractor not in self.calibrated_extractors:
-            calibrated_names.append(self.priority_extractor)
-            calibrated_pipelines_list.append(
-                self.build_pipeline(
+            # Priority (shortlist) pipeline: usually uncalibrated for ranking
+            with timing.block("build_priority_pipeline"):
+                priority_pipeline = self.build_pipeline(
                     self.priority_extractor,
-                    calibration_obj=make_calibrator() if self.calibration_name != "none" else None,
+                    calibration_obj=None,
                     mu=mu_map.get(self.priority_extractor, self.mu),
                     device=device,
                     num_workers=self.num_workers,
                 )
+
+            calibrated_pipelines_list = []
+            calibrated_names = []
+            for extractor_name in self.calibrated_extractors:
+                mu_value = mu_map.get(extractor_name, self.mu)
+                with timing.block(f"build_calibrated_pipeline_{_canonical_extractor(extractor_name)}") as rec:
+                    rec["mu"] = float(mu_value)
+                    calibrated_names.append(extractor_name)
+                    calibrated_pipelines_list.append(
+                        self.build_pipeline(
+                            extractor_name,
+                            calibration_obj=make_calibrator() if self.calibration_name != "none" else None,
+                            mu=mu_value,
+                            device=device,
+                            num_workers=self.num_workers,
+                        )
+                    )
+
+            # Ensure priority extractor is also part of calibrated fusion set unless already included
+            if self.priority_extractor not in self.calibrated_extractors:
+                mu_value = mu_map.get(self.priority_extractor, self.mu)
+                with timing.block(f"build_calibrated_pipeline_{_canonical_extractor(self.priority_extractor)}") as rec:
+                    rec["mu"] = float(mu_value)
+                    calibrated_names.append(self.priority_extractor)
+                    calibrated_pipelines_list.append(
+                        self.build_pipeline(
+                            self.priority_extractor,
+                            calibration_obj=make_calibrator() if self.calibration_name != "none" else None,
+                            mu=mu_value,
+                            device=device,
+                            num_workers=self.num_workers,
+                        )
+                    )
+
+            # Datasets
+            df_train = metadata.df.loc[splits_idx["idx_train"]]
+            df_val = metadata.df.loc[splits_idx["idx_val"]]
+            df_test = metadata.df.loc[splits_idx["idx_test"]]
+
+            if self.max_identities is not None:
+                top_identities = (
+                    df_train[metadata.col_label].value_counts().head(self.max_identities).index.tolist()
+                )
+                df_train = df_train[df_train[metadata.col_label].isin(top_identities)]
+                df_val = df_val[df_val[metadata.col_label].isin(top_identities)]
+                df_test = df_test[df_test[metadata.col_label].isin(top_identities)]
+
+            if self.max_images_per_identity is not None:
+                df_train = df_train.groupby(metadata.col_label).head(self.max_images_per_identity)
+                df_val = df_val.groupby(metadata.col_label).head(self.max_images_per_identity)
+                df_test = df_test.groupby(metadata.col_label).head(self.max_images_per_identity)
+
+            timing.meta.update(
+                {
+                    "n_train": int(len(df_train)),
+                    "n_val": int(len(df_val)),
+                    "n_test": int(len(df_test)),
+                    "n_train_identities": int(df_train[metadata.col_label].nunique()),
+                }
             )
 
-        # Datasets
-        df_train = metadata.df.loc[splits_idx["idx_train"]]
-        df_val = metadata.df.loc[splits_idx["idx_val"]]
-        df_test = metadata.df.loc[splits_idx["idx_test"]]
+            with timing.block("build_datasets"):
+                dataset_train = ImageDataset(df_train, metadata.root)
+                dataset_val = ImageDataset(df_val, metadata.root)
+                dataset_test = ImageDataset(df_test, metadata.root)
 
-        if self.max_identities is not None:
-            top_identities = (
-                df_train[metadata.col_label].value_counts().head(self.max_identities).index.tolist()
-            )
-            df_train = df_train[df_train[metadata.col_label].isin(top_identities)]
-            df_val = df_val[df_val[metadata.col_label].isin(top_identities)]
-            df_test = df_test[df_test[metadata.col_label].isin(top_identities)]
+            # Instantiate WildFusion (compat across wildlife-tools versions)
+            with timing.block("init_wildfusion"):
+                wildfusion = self._make_wildfusion(calibrated_pipelines_list, priority_pipeline)
 
-        if self.max_images_per_identity is not None:
-            df_train = df_train.groupby(metadata.col_label).head(self.max_images_per_identity)
-            df_val = df_val.groupby(metadata.col_label).head(self.max_images_per_identity)
-            df_test = df_test.groupby(metadata.col_label).head(self.max_images_per_identity)
+            # Fit calibration models (paper step)
+            if self.calibration_name != "none":
+                print(f"Fitting {self.calibration_name} calibration models on val/train...")
+                with timing.block("fit_calibration"):
+                    wildfusion.fit_calibration(dataset_val, dataset_train)
 
-        dataset_train = ImageDataset(df_train, metadata.root)
-        dataset_val = ImageDataset(df_val, metadata.root)
-        dataset_test = ImageDataset(df_test, metadata.root)
+            # Inference with shortlist budget B
+            print(f"Running WildFusion inference with B={B_value}...")
 
-        # Instantiate WildFusion (compat across wildlife-tools versions)
-        wildfusion = self._make_wildfusion(calibrated_pipelines_list, priority_pipeline)
+            # Compat for call signature (B vs budget)
+            call_sig = inspect.signature(wildfusion.__call__)
+            call_params = set(call_sig.parameters.keys())
+            call_kwargs = {}
+            if B_value is not None:
+                if "B" in call_params:
+                    call_kwargs["B"] = B_value
+                elif "budget" in call_params:
+                    call_kwargs["budget"] = B_value
+                # else: just call without shortlist param
 
-        # Fit calibration models (paper step)
-        if self.calibration_name != "none":
-            print(f"Fitting {self.calibration_name} calibration models on val/train...")
-            wildfusion.fit_calibration(dataset_val, dataset_train)
+            with timing.block("wildfusion_inference") as infer_rec:
+                similarity = wildfusion(dataset_test, dataset_train, **call_kwargs)
+                if isinstance(similarity, dict):
+                    similarity_matrix = list(similarity.values())[0]
+                else:
+                    similarity_matrix = similarity
+                infer_rec["B"] = B_value
 
-        # Inference with shortlist budget B
-        B_value = None if not self.B or self.B <= 0 else int(self.B)
-        print(f"Running WildFusion inference with B={B_value}...")
+            n_queries = int(len(dataset_test))
+            if n_queries > 0 and isinstance(infer_rec.get("wall_s"), (float, int)):
+                timing.meta["ms_per_query"] = float(1000.0 * float(infer_rec["wall_s"]) / n_queries)
 
-        # Compat for call signature (B vs budget)
-        call_sig = inspect.signature(wildfusion.__call__)
-        call_params = set(call_sig.parameters.keys())
-        call_kwargs = {}
-        if B_value is not None:
-            if "B" in call_params:
-                call_kwargs["B"] = B_value
-            elif "budget" in call_params:
-                call_kwargs["budget"] = B_value
-            # else: just call without shortlist param
+            with timing.block("knn_predict"):
+                classifier = KnnClassifier(k=self.k, database_labels=dataset_train.labels_string)
+                predictions = classifier(similarity_matrix)
+                accuracy = np.mean(dataset_test.labels_string == predictions)
 
-        similarity = wildfusion(dataset_test, dataset_train, **call_kwargs)
-        if isinstance(similarity, dict):
-            similarity_matrix = list(similarity.values())[0]
-        else:
-            similarity_matrix = similarity
+            with timing.block("ece"):
+                hits = dataset_test.labels_string[:, None] == dataset_train.labels_string[None, :]
+                ece = reliability_diagram(
+                    similarity_matrix.astype(np.float32).flatten(),
+                    hits.flatten(),
+                    skip_plot=True,
+                )
 
-        classifier = KnnClassifier(k=self.k, database_labels=dataset_train.labels_string)
-        predictions = classifier(similarity_matrix)
-        accuracy = np.mean(dataset_test.labels_string == predictions)
+            results = {
+                "priority_extractor": _canonical_extractor(self.priority_extractor),
+                "calibrated_extractors": calibrated_names,
+                "calibration": self.calibration_name,
+                "k": int(self.k),
+                "B": B_value,
+                "train_ratio": float(self.train_ratio),
+                "val_ratio_of_test": float(self.val_ratio_of_test),
+                "split_seed": int(self.split_seed),
+                "mu_default": float(self.mu),
+                "mu_map": mu_map,
+                "accuracy": float(accuracy),
+                "ece": float(ece),
+            }
 
-        hits = dataset_test.labels_string[:, None] == dataset_train.labels_string[None, :]
-        ece = reliability_diagram(
-            similarity_matrix.astype(np.float32).flatten(),
-            hits.flatten(),
-            skip_plot=True,
-        )
+            with self.output().open("w") as f:
+                json.dump(results, f, indent=2)
 
-        results = {
-            "priority_extractor": _canonical_extractor(self.priority_extractor),
-            "calibrated_extractors": calibrated_names,
-            "calibration": self.calibration_name,
-            "k": int(self.k),
-            "B": B_value,
-            "train_ratio": float(self.train_ratio),
-            "val_ratio_of_test": float(self.val_ratio_of_test),
-            "split_seed": int(self.split_seed),
-            "mu_default": float(self.mu),
-            "mu_map": mu_map,
-            "accuracy": float(accuracy),
-            "ece": float(ece),
-        }
-
-        with self.output().open("w") as f:
-            json.dump(results, f, indent=2)
+        timing.meta["ended_at_unix"] = float(time.time())
+        timing.meta["output_path"] = self.output().path
+        timing_path = _write_timing_json(self.output().path, timing.as_dict())
+        print(f"[Timing] wrote {timing_path}")
 
     def output(self):
         priority_short = (
@@ -1182,69 +1427,108 @@ class TuneMu(BaseTask):
     def run(self):
         mu_grid = [float(x) for x in self.mu_candidates]
         device = _device()
+        timing = TimingRecorder()
+        timing.meta = {
+            "task": "TuneMu",
+            "data_root": str(self.data_root),
+            "pipelines": list(self.pipelines_to_tune),
+            "mu_grid": mu_grid,
+            "k": int(self.k),
+            "device": device,
+            "num_workers": int(self.num_workers),
+            "train_ratio": float(self.train_ratio),
+            "val_ratio_of_test": float(self.val_ratio_of_test),
+            "split_seed": int(self.split_seed),
+            "max_identities": None if self.max_identities is None else int(self.max_identities),
+            "max_images_per_identity": None
+            if self.max_images_per_identity is None
+            else int(self.max_images_per_identity),
+            "sync_cuda": bool(timing.sync_cuda),
+            "started_at_unix": float(time.time()),
+        }
 
-        with open(self.input()["data"].path, "rb") as f:
-            metadata = pickle.load(f)
-        with open(self.input()["splits"].path, "rb") as f:
-            splits_idx = pickle.load(f)
+        with timing.block("total"):
+            with timing.block("load_metadata_and_splits"):
+                with open(self.input()["data"].path, "rb") as f:
+                    metadata = pickle.load(f)
+                with open(self.input()["splits"].path, "rb") as f:
+                    splits_idx = pickle.load(f)
 
-        df_train = metadata.df.loc[splits_idx["idx_train"]]
-        df_val = metadata.df.loc[splits_idx["idx_val"]]
+            df_train = metadata.df.loc[splits_idx["idx_train"]]
+            df_val = metadata.df.loc[splits_idx["idx_val"]]
 
-        if self.max_identities is not None:
-            top_identities = (
-                df_train[metadata.col_label].value_counts().head(self.max_identities).index.tolist()
+            if self.max_identities is not None:
+                top_identities = (
+                    df_train[metadata.col_label].value_counts().head(self.max_identities).index.tolist()
+                )
+                df_train = df_train[df_train[metadata.col_label].isin(top_identities)]
+                df_val = df_val[df_val[metadata.col_label].isin(top_identities)]
+
+            if self.max_images_per_identity is not None:
+                df_train = df_train.groupby(metadata.col_label).head(self.max_images_per_identity)
+                df_val = df_val.groupby(metadata.col_label).head(self.max_images_per_identity)
+
+            timing.meta.update(
+                {
+                    "n_train": int(len(df_train)),
+                    "n_val": int(len(df_val)),
+                    "n_train_identities": int(df_train[metadata.col_label].nunique()),
+                }
             )
-            df_train = df_train[df_train[metadata.col_label].isin(top_identities)]
-            df_val = df_val[df_val[metadata.col_label].isin(top_identities)]
 
-        if self.max_images_per_identity is not None:
-            df_train = df_train.groupby(metadata.col_label).head(self.max_images_per_identity)
-            df_val = df_val.groupby(metadata.col_label).head(self.max_images_per_identity)
+            with timing.block("build_datasets"):
+                dataset_train = ImageDataset(df_train, metadata.root)
+                dataset_val = ImageDataset(df_val, metadata.root)
 
-        dataset_train = ImageDataset(df_train, metadata.root)
-        dataset_val = ImageDataset(df_val, metadata.root)
+            results = {}
+            classifier = KnnClassifier(k=self.k, database_labels=dataset_train.labels_string)
 
-        results = {}
-        classifier = KnnClassifier(k=self.k, database_labels=dataset_train.labels_string)
+            def _pick_score(thresh_map, mu_value):
+                if mu_value in thresh_map:
+                    return thresh_map[mu_value]
+                for key in thresh_map:
+                    if str(key) == str(mu_value):
+                        return thresh_map[key]
+                return list(thresh_map.values())[0]
 
-        def _pick_score(thresh_map, mu_value):
-            if mu_value in thresh_map:
-                return thresh_map[mu_value]
-            for key in thresh_map:
-                if str(key) == str(mu_value):
-                    return thresh_map[key]
-            return list(thresh_map.values())[0]
+            for pipeline_name in self.pipelines_to_tune:
+                with timing.block(f"build_pipeline_{pipeline_name}"):
+                    pipeline = EvaluateWildFusion.build_pipeline(
+                        pipeline_name,
+                        calibration_obj=None,
+                        mu=tuple(mu_grid),
+                        device=device,
+                        num_workers=self.num_workers,
+                    )
 
-        for pipeline_name in self.pipelines_to_tune:
-            pipeline = EvaluateWildFusion.build_pipeline(
-                pipeline_name,
-                calibration_obj=None,
-                mu=tuple(mu_grid),
-                device=device,
-                num_workers=self.num_workers,
-            )
-            scores = pipeline(dataset_val, dataset_train)
-            if isinstance(scores, dict):
-                score_map = scores
-            else:
-                score_map = {mu_grid[0]: scores}
+                with timing.block(f"score_pipeline_{pipeline_name}"):
+                    scores = pipeline(dataset_val, dataset_train)
+                    if isinstance(scores, dict):
+                        score_map = scores
+                    else:
+                        score_map = {mu_grid[0]: scores}
 
-            acc_per_mu = {}
-            for mu in mu_grid:
-                sim = _pick_score(score_map, mu)
-                preds = classifier(sim)
-                acc_per_mu[mu] = float(np.mean(dataset_val.labels_string == preds))
+                with timing.block(f"eval_grid_{pipeline_name}"):
+                    acc_per_mu = {}
+                    for mu in mu_grid:
+                        sim = _pick_score(score_map, mu)
+                        preds = classifier(sim)
+                        acc_per_mu[mu] = float(np.mean(dataset_val.labels_string == preds))
 
-            best_mu = max(acc_per_mu, key=acc_per_mu.get)
-            results[pipeline_name] = {
-                "best_mu": float(best_mu),
-                "accuracy": acc_per_mu[best_mu],
-                "grid": acc_per_mu,
-            }
+                best_mu = max(acc_per_mu, key=acc_per_mu.get)
+                results[pipeline_name] = {
+                    "best_mu": float(best_mu),
+                    "accuracy": acc_per_mu[best_mu],
+                    "grid": acc_per_mu,
+                }
 
-        with self.output().open("w") as f:
-            json.dump(results, f, indent=2)
+            with self.output().open("w") as f:
+                json.dump(results, f, indent=2)
+
+        timing.meta["ended_at_unix"] = float(time.time())
+        timing.meta["output_path"] = self.output().path
+        timing_path = _write_timing_json(self.output().path, timing.as_dict())
+        print(f"[Timing] wrote {timing_path}")
 
     def output(self):
         return self.output_path(
@@ -1529,6 +1813,8 @@ def summarize(
         knn_results_dir = processed_path / "results_knn"
         if knn_results_dir.exists():
             for json_file in knn_results_dir.glob("*.json"):
+                if json_file.name.endswith("_timing.json"):
+                    continue
                 with open(json_file) as f:
                     result = json.load(f)
                     result["pipeline"] = "knn"
@@ -1539,6 +1825,8 @@ def summarize(
         fusion_results_dir = processed_path / "results_wildfusion"
         if fusion_results_dir.exists():
             for json_file in fusion_results_dir.glob("*.json"):
+                if json_file.name.endswith("_timing.json"):
+                    continue
                 with open(json_file) as f:
                     result = json.load(f)
                     result["pipeline"] = "wildfusion"
