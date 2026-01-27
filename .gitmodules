@@ -4,3 +4,9 @@
 [submodule "vendor/Metric3D"]
 	path = vendor/Metric3D
 	url = git@github.com:YvanYin/Metric3D.git
+[submodule "vendor/wildlife-datasets"]
+	path = vendor/wildlife-datasets
+	url = git@github.com:WildlifeDatasets/wildlife-datasets.git
+[submodule "vendor/wildlife-tools"]
+	path = vendor/wildlife-tools
+	url = git@github.com:WildlifeDatasets/wildlife-tools.git
