@@ -1,0 +1,6 @@
+[submodule "vendor/3DAnimals"]
+	path = vendor/3DAnimals
+	url = git@github.com:3DAnimals/3DAnimals.git
+[submodule "vendor/Metric3D"]
+	path = vendor/Metric3D
+	url = git@github.com:YvanYin/Metric3D.git
