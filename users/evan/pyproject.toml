@@ -23,5 +23,3 @@ dependencies = [
 [tool.uv.sources]
 # Install the latest wildlife-tools (includes WildFusion + gluefactory/LightGlue updates).
 wildlife-tools = { git = "https://github.com/WildlifeDatasets/wildlife-tools" }
-
-
