@@ -32,6 +32,26 @@ The experiment SHALL implement the UV mapping pipeline from "Unsupervised Pelage
 - **AND** unwrapped textures achieve approximately 15.4% mAP
 - **AND** Top-1 accuracy improves by approximately 5.4%
 
+### Requirement: Package Structure and Execution
+
+The experiment SHALL be organized as a uv-managed Python package with SLURM sbatch execution.
+
+#### Scenario: Package initialization
+
+- **WHEN** setting up the experiment
+- **THEN** a `pyproject.toml` is created with all dependencies (torch, wildlife-datasets, wildlife-tools, scipy, etc.)
+- **AND** the package is importable as `unwrapping`
+
+#### Scenario: SLURM job execution
+
+- **WHEN** running GPU workloads (normal extraction, training, evaluation)
+- **THEN** jobs are submitted via `sbatch jobs/<job>.sbatch`
+- **AND** job scripts set `UV_PROJECT_ENVIRONMENT=${TMPDIR}/${SLURM_JOB_ID}/.venv` (local NVMe, not home disk)
+- **AND** job scripts set `UV_LINK_MODE=copy` to avoid hardlink failures between filesystems
+- **AND** job scripts set `HF_HOME=~/scratch/animalclef-2026/.cache/huggingface` for model caches
+- **AND** `uv sync` is called within the sbatch script (not from login node)
+- **AND** outputs are written to `~/scratch/animalclef-2026/` or `artifacts/` with SLURM job ID in filenames
+
 ### Requirement: SealID Dataset Integration
 
 The experiment SHALL use the official SealID dataset via `wildlife_datasets` with its standard evaluation protocol.

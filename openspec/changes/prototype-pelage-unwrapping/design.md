@@ -110,6 +110,84 @@ matcher = MatchLightGlue(features='disk', device='cuda')
 | SealID evaluation protocol mismatch | Follow official SealID protocol (gallery/query split, mAP computation) |
 | GPU memory constraints on cluster | Use ViT-Small; batch processing for normal estimation |
 
+## Package Structure & Execution
+
+### 7. Package Management with uv
+
+**Decision**: Create a uv-managed Python package in `users/anthony/experiments/001-unwrapping/`
+
+**Rationale**:
+- Reproducible dependency management via `pyproject.toml` + `uv.lock`
+- Easy environment setup: `uv sync`
+- Clean separation from other experiments
+- Follows project conventions (see `users/anthony/experiments/000-template/`)
+
+**Structure**:
+```
+users/anthony/experiments/001-unwrapping/
+├── pyproject.toml           # Package definition + dependencies
+├── src/
+│   └── unwrapping/          # Main package
+│       ├── __init__.py
+│       ├── normals.py       # Metric3Dv2 wrapper
+│       ├── uv_network.py    # MLP + Fourier encoding
+│       ├── unwrap.py        # Delaunay + barycentric interpolation
+│       └── evaluate.py      # Feature matching + metrics
+├── scripts/
+│   ├── extract_normals.py   # CLI: batch normal extraction
+│   ├── train_uv.py          # CLI: train UV mapping per image
+│   └── evaluate.py          # CLI: run evaluation
+├── jobs/                    # SLURM job scripts
+│   ├── extract_normals.sbatch
+│   ├── train_uv.sbatch
+│   └── evaluate.sbatch
+├── config.yaml              # Experiment configuration
+├── proposal.md              # Experiment proposal
+└── artifacts/               # Outputs (logs, checkpoints, results)
+```
+
+### 8. Execution via SLURM sbatch
+
+**Decision**: Use sbatch as the primary execution mechanism for all GPU workloads
+
+**Rationale**:
+- Consistent with cluster workflow conventions
+- Enables batch processing of long-running jobs
+- Provides job accounting and resource management
+- Reference: `birdclef-2026/user/anthony/experiments/001-encoder-benchmark/sbatch/run-lora-finetune.sbatch`
+
+**Environment Setup** (critical for PACE cluster):
+```bash
+# Home disk is limited to 20GB - use scratch for venv and caches
+scratch_dir=$(realpath ~/scratch/animalclef-2026)
+
+# Put venv on local NVMe during job execution for faster package loading
+export UV_PROJECT_ENVIRONMENT=${TMPDIR}/${SLURM_JOB_ID}/.venv
+
+# Use copy mode to avoid hardlink failures between scratch and tmpdir filesystems
+export UV_LINK_MODE=copy
+
+# Set HuggingFace/model caches to scratch
+export HF_HOME=$scratch_dir/.cache/huggingface
+```
+
+**Job Scripts** (in `jobs/`):
+```bash
+# extract_normals.sbatch - Extract surface normals (1 GPU)
+# train_uv.sbatch - Train UV mapping network (1 GPU)
+# evaluate.sbatch - Run evaluation pipeline (1 GPU)
+```
+
+**Usage Pattern**:
+```bash
+cd users/anthony/experiments/001-unwrapping
+sbatch jobs/extract_normals.sbatch    # Submit normal extraction job
+sbatch jobs/train_uv.sbatch           # Submit training job
+sbatch jobs/evaluate.sbatch           # Submit evaluation job
+```
+
+Note: `uv sync` is called within each sbatch script with the appropriate environment variables set, not from the login node.
+
 ## Open Questions
 
 1. What Fourier encoding frequency count (L) to use? Paper doesn't specify; try L=10 (common in NeRF literature)
