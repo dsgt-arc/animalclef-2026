@@ -125,7 +125,7 @@ python apply_net.py show configs/densepose_rcnn_R_50_FPN_s1x.yaml \
 ## Connections
 
 - **Related concepts**:
-  - [docs/concepts/uv-unwrapping-deformable-animals.md](../../concepts/uv-unwrapping-deformable-animals.md)
+  - [docs/concepts/canonical-representations-for-animal-reid.md](../../concepts/canonical-representations-for-animal-reid.md)
   - [docs/concepts/local-feature-matching-for-wildlife.md](../../concepts/local-feature-matching-for-wildlife.md)
 - **Informs experiments**: UV-based preprocessing for lynx/seal re-ID, pose-invariant feature extraction
 

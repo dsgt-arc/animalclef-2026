@@ -70,7 +70,7 @@ Off-the-shelf performance (WildFusion, 17 wildlife datasets):
   - [docs/references/literature/2025-12-24-wildlife-datasets-toolkit.md](../references/literature/2025-12-24-wildlife-datasets-toolkit.md)
 - **Related to**:
   - [docs/concepts/baks-baus-evaluation-metrics.md](baks-baus-evaluation-metrics.md)
-  - [docs/concepts/uv-unwrapping-deformable-animals.md](uv-unwrapping-deformable-animals.md)
+  - [docs/concepts/canonical-representations-for-animal-reid.md](canonical-representations-for-animal-reid.md)
   - [docs/concepts/calibration-and-uncertainty-quantification.md](calibration-and-uncertainty-quantification.md)
 - **Could lead to**: Experiments on keypoint filtering, descriptor comparison, fusion strategies
 
