@@ -98,7 +98,9 @@ class ReIDEvaluator:
         """
         # Wrap images in a dataset-like object for wildlife_tools
         dataset = ImageListDataset(images)
-        features = self.extractor(dataset)
+        feature_dataset = self.extractor(dataset)
+        # FeatureDataset returns (feature_dict, label) tuples, extract just the dicts
+        features = [feat for feat, _ in feature_dataset]
         return features
 
     def compute_similarity_matrix(
