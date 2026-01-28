@@ -158,7 +158,17 @@ class NormalEstimator:
         output = self.model.inference({"input": image_batch})
 
         # Extract normals (shape: B, 3, H, W)
-        normals = output["prediction_normal"][:, :3, :, :]
+        # Handle both dict and tuple returns from different Metric3D versions
+        if isinstance(output, dict):
+            normals = output["prediction_normal"][:, :3, :, :]
+        elif isinstance(output, tuple):
+            # Metric3D returns (depth, normal, ...) - normal is second element
+            normals = (
+                output[1][:, :3, :, :] if len(output) > 1 else output[0][:, :3, :, :]
+            )
+        else:
+            # Assume it's the normal tensor directly
+            normals = output[:, :3, :, :]
         normals = normals.squeeze(0)  # Remove batch dim
 
         # Unpad and resize

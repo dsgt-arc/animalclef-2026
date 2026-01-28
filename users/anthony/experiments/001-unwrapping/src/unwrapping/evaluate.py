@@ -9,16 +9,20 @@ class ImageListDataset:
     """Simple dataset wrapper for a list of images.
 
     wildlife_tools extractors expect a dataset that returns (image, label) tuples.
+    The image should be a tensor in CHW format for the DataLoader to collate.
     """
 
     def __init__(self, images: list):
         """Initialize with a list of PIL images or numpy arrays."""
         self.images = []
         for img in images:
+            if isinstance(img, Image.Image):
+                img = np.array(img)
             if isinstance(img, np.ndarray):
                 if img.dtype != np.uint8:
                     img = (img * 255).astype(np.uint8)
-                img = Image.fromarray(img)
+                # Convert HWC to CHW and to tensor
+                img = torch.from_numpy(img).permute(2, 0, 1)
             self.images.append(img)
 
     def __len__(self):
