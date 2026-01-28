@@ -16,6 +16,7 @@ class ImageListDataset:
         """Initialize with a list of PIL images or numpy arrays."""
         self.images = []
         self.metadata = {}  # Required by wildlife_tools
+        self.col_label = "label"  # Required by wildlife_tools
         for img in images:
             if isinstance(img, Image.Image):
                 img = np.array(img)
