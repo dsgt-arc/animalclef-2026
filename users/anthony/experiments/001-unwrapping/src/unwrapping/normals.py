@@ -204,13 +204,26 @@ class NormalEstimator:
                     normals = self._depth_to_normals(depth)
         elif isinstance(output, tuple):
             # Try to find 3-channel output (normals) vs 1-channel (depth)
+            depth_tensor = None
             for out in output:
-                if out.shape[1] == 3:
-                    normals = out[:, :3, :, :]
-                    break
-            if normals is None and len(output) > 0:
-                # Compute normals from depth
-                normals = self._depth_to_normals(output[0])
+                # Handle both tensor and dict elements in tuple
+                if isinstance(out, dict):
+                    if "prediction_normal" in out:
+                        normals = out["prediction_normal"][:, :3, :, :]
+                        break
+                    elif "normal_out" in out:
+                        normals = out["normal_out"][:, :3, :, :]
+                        break
+                    elif depth_tensor is None:
+                        depth_tensor = out.get("prediction", out.get("depth", None))
+                elif hasattr(out, "shape"):
+                    if out.shape[1] == 3:
+                        normals = out[:, :3, :, :]
+                        break
+                    elif out.shape[1] == 1 and depth_tensor is None:
+                        depth_tensor = out
+            if normals is None and depth_tensor is not None:
+                normals = self._depth_to_normals(depth_tensor)
         else:
             if output.shape[1] >= 3:
                 normals = output[:, :3, :, :]

@@ -15,6 +15,7 @@ class ImageListDataset:
     def __init__(self, images: list):
         """Initialize with a list of PIL images or numpy arrays."""
         self.images = []
+        self.metadata = {}  # Required by wildlife_tools
         for img in images:
             if isinstance(img, Image.Image):
                 img = np.array(img)
