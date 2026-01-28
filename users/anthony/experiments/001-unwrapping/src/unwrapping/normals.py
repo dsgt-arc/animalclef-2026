@@ -122,6 +122,38 @@ class NormalEstimator:
 
         return normals_resized
 
+    def _depth_to_normals(self, depth: torch.Tensor) -> torch.Tensor:
+        """Compute surface normals from depth map using gradients.
+
+        Args:
+            depth: Depth map of shape (B, 1, H, W)
+
+        Returns:
+            Normal map of shape (B, 3, H, W)
+        """
+        # Compute spatial gradients
+        # dz/dx and dz/dy
+        depth_squeezed = depth.squeeze(1)  # (B, H, W)
+
+        # Sobel-like gradient computation
+        dz_dx = torch.zeros_like(depth_squeezed)
+        dz_dy = torch.zeros_like(depth_squeezed)
+
+        # Central differences for interior, forward/backward at edges
+        dz_dx[:, :, 1:-1] = (depth_squeezed[:, :, 2:] - depth_squeezed[:, :, :-2]) / 2
+        dz_dx[:, :, 0] = depth_squeezed[:, :, 1] - depth_squeezed[:, :, 0]
+        dz_dx[:, :, -1] = depth_squeezed[:, :, -1] - depth_squeezed[:, :, -2]
+
+        dz_dy[:, 1:-1, :] = (depth_squeezed[:, 2:, :] - depth_squeezed[:, :-2, :]) / 2
+        dz_dy[:, 0, :] = depth_squeezed[:, 1, :] - depth_squeezed[:, 0, :]
+        dz_dy[:, -1, :] = depth_squeezed[:, -1, :] - depth_squeezed[:, -2, :]
+
+        # Normal = (-dz/dx, -dz/dy, 1) normalized
+        normals = torch.stack([-dz_dx, -dz_dy, torch.ones_like(dz_dx)], dim=1)
+        normals = F.normalize(normals, dim=1)
+
+        return normals
+
     @torch.no_grad()
     def estimate(
         self,
@@ -158,17 +190,33 @@ class NormalEstimator:
         output = self.model.inference({"input": image_batch})
 
         # Extract normals (shape: B, 3, H, W)
-        # Handle both dict and tuple returns from different Metric3D versions
+        # Handle different output formats from Metric3D versions
+        normals = None
         if isinstance(output, dict):
-            normals = output["prediction_normal"][:, :3, :, :]
+            if "prediction_normal" in output:
+                normals = output["prediction_normal"][:, :3, :, :]
+            elif "normal_out" in output:
+                normals = output["normal_out"][:, :3, :, :]
+            else:
+                # Compute normals from depth if available
+                depth = output.get("prediction", output.get("depth", None))
+                if depth is not None:
+                    normals = self._depth_to_normals(depth)
         elif isinstance(output, tuple):
-            # Metric3D returns (depth, normal, ...) - normal is second element
-            normals = (
-                output[1][:, :3, :, :] if len(output) > 1 else output[0][:, :3, :, :]
-            )
+            # Try to find 3-channel output (normals) vs 1-channel (depth)
+            for out in output:
+                if out.shape[1] == 3:
+                    normals = out[:, :3, :, :]
+                    break
+            if normals is None and len(output) > 0:
+                # Compute normals from depth
+                normals = self._depth_to_normals(output[0])
         else:
-            # Assume it's the normal tensor directly
-            normals = output[:, :3, :, :]
+            if output.shape[1] >= 3:
+                normals = output[:, :3, :, :]
+            else:
+                normals = self._depth_to_normals(output)
+
         normals = normals.squeeze(0)  # Remove batch dim
 
         # Unpad and resize

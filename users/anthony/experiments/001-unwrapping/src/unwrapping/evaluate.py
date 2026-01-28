@@ -19,8 +19,13 @@ class ImageListDataset:
             if isinstance(img, Image.Image):
                 img = np.array(img)
             if isinstance(img, np.ndarray):
-                if img.dtype != np.uint8:
-                    img = (img * 255).astype(np.uint8)
+                # Normalize to [0, 1] float
+                if img.dtype == np.uint8:
+                    img = img.astype(np.float32) / 255.0
+                elif img.max() > 1.0:
+                    img = img.astype(np.float32) / 255.0
+                else:
+                    img = img.astype(np.float32)
                 # Convert HWC to CHW and to tensor
                 img = torch.from_numpy(img).permute(2, 0, 1)
             self.images.append(img)
