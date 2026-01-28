@@ -5,6 +5,30 @@ import torch
 from PIL import Image
 
 
+class ImageListDataset:
+    """Simple dataset wrapper for a list of images.
+
+    wildlife_tools extractors expect a dataset that returns (image, label) tuples.
+    """
+
+    def __init__(self, images: list):
+        """Initialize with a list of PIL images or numpy arrays."""
+        self.images = []
+        for img in images:
+            if isinstance(img, np.ndarray):
+                if img.dtype != np.uint8:
+                    img = (img * 255).astype(np.uint8)
+                img = Image.fromarray(img)
+            self.images.append(img)
+
+    def __len__(self):
+        return len(self.images)
+
+    def __getitem__(self, idx):
+        # Return (image, label) tuple - label is just the index
+        return self.images[idx], idx
+
+
 class ReIDEvaluator:
     """Evaluator for re-identification using DISK + LightGlue."""
 
@@ -59,16 +83,9 @@ class ReIDEvaluator:
         Returns:
             List of feature dictionaries
         """
-        # Convert to PIL images for wildlife_tools
-        pil_images = []
-        for img in images:
-            if isinstance(img, np.ndarray):
-                if img.dtype != np.uint8:
-                    img = (img * 255).astype(np.uint8)
-                img = Image.fromarray(img)
-            pil_images.append(img)
-
-        features = self.extractor(pil_images)
+        # Wrap images in a dataset-like object for wildlife_tools
+        dataset = ImageListDataset(images)
+        features = self.extractor(dataset)
         return features
 
     def compute_similarity_matrix(

@@ -157,7 +157,8 @@ def compute_isometry_loss(
     n_points = uv.shape[0]
 
     if n_points < 2:
-        return torch.tensor(0.0, device=device)
+        # Return zero loss that still has gradient connection
+        return (uv.sum() * 0.0).squeeze()
 
     # Sample random pairs of nearby points
     n_pairs = min(n_points * 4, 10000)
@@ -170,7 +171,8 @@ def compute_isometry_loss(
     # Only consider nearby pixels (within ~5% of image diagonal)
     nearby_mask = pixel_dist < 0.1
     if nearby_mask.sum() == 0:
-        return torch.tensor(0.0, device=device)
+        # Return zero loss that still has gradient connection
+        return (uv.sum() * 0.0).squeeze()
 
     idx1 = idx1[nearby_mask]
     idx2 = idx2[nearby_mask]
@@ -224,7 +226,8 @@ def compute_smoothness_loss(
     n_points = uv.shape[0]
 
     if n_points < 2:
-        return torch.tensor(0.0, device=device)
+        # Return zero loss that still has gradient connection
+        return (uv.sum() * 0.0).squeeze()
 
     # Sample random pairs
     n_pairs = min(n_points * 4, 10000)
@@ -238,7 +241,8 @@ def compute_smoothness_loss(
     # Only consider adjacent pixels
     adjacent_mask = (pixel_dist > 0) & (pixel_dist < 0.02)
     if adjacent_mask.sum() == 0:
-        return torch.tensor(0.0, device=device)
+        # Return zero loss that still has gradient connection
+        return (uv.sum() * 0.0).squeeze()
 
     idx1 = idx1[adjacent_mask]
     idx2 = idx2[adjacent_mask]
