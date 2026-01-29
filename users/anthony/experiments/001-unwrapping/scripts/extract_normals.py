@@ -80,7 +80,7 @@ def extract(
             continue
 
         # Load image
-        img, _ = dataset[idx]
+        img = dataset[idx]
         if isinstance(img, Image.Image):
             img = np.array(img)
 

@@ -24,6 +24,12 @@ uv.lock
 *.jpg
 *.jpeg
 
+# Environment files with secrets
+.env
+
+# Allow docs assets
+!docs/*.png
+
 # Keep directories but ignore contents
 !logs/.gitkeep
 !artifacts/.gitkeep

@@ -9,6 +9,14 @@ repos:
       - id: check-added-large-files
         args: ['--maxkb=2048']
 
+  - repo: local
+    hooks:
+      - id: oxipng
+        name: oxipng
+        entry: oxipng -o 4 --strip safe --alpha
+        language: system
+        types: [png]
+
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.14.10
     hooks:
