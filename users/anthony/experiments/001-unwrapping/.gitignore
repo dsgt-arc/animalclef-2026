@@ -32,6 +32,7 @@ uv.lock
 
 # Allow sample textures
 !artifacts/samples/*.png
+!artifacts/samples-mlp/*.png
 
 # Keep directories but ignore contents
 !logs/.gitkeep
