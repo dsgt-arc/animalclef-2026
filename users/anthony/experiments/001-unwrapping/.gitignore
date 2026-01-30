@@ -30,8 +30,9 @@ uv.lock
 # Allow docs assets
 !docs/*.png
 
-# Allow sample textures
-!artifacts/samples/*.png
+# Allow sample images and textures
+!artifacts/samples/*.jpg
+!artifacts/samples-laplacian/*.png
 !artifacts/samples-mlp/*.png
 
 # Keep directories but ignore contents
