@@ -161,7 +161,7 @@ def compute_isometry_loss(
         return (uv.sum() * 0.0).squeeze()
 
     # Sample random pairs of nearby points
-    n_pairs = min(n_points * 4, 10000)
+    n_pairs = min(n_points * 4, 50000)
     idx1 = torch.randint(0, n_points, (n_pairs,), device=device)
     idx2 = torch.randint(0, n_points, (n_pairs,), device=device)
 
@@ -230,7 +230,7 @@ def compute_smoothness_loss(
         return (uv.sum() * 0.0).squeeze()
 
     # Sample random pairs
-    n_pairs = min(n_points * 4, 10000)
+    n_pairs = min(n_points * 4, 50000)
     idx1 = torch.randint(0, n_points, (n_pairs,), device=device)
     idx2 = torch.randint(0, n_points, (n_pairs,), device=device)
 
@@ -358,12 +358,18 @@ class UVTrainer:
         }
 
     @torch.no_grad()
-    def predict(self, coords: torch.Tensor, normals: torch.Tensor) -> torch.Tensor:
-        """Predict UV coordinates.
+    def predict(
+        self,
+        coords: torch.Tensor,
+        normals: torch.Tensor,
+        chunk_size: int = 100_000,
+    ) -> torch.Tensor:
+        """Predict UV coordinates in chunks to avoid OOM on large images.
 
         Args:
             coords: Pixel coordinates (N, 2) or (H, W, 2)
             normals: Surface normals (N, 3) or (H, W, 3)
+            chunk_size: Max pixels per forward pass
 
         Returns:
             UV coordinates with same shape as input
@@ -374,7 +380,18 @@ class UVTrainer:
         coords_flat = coords.reshape(-1, 2)
         normals_flat = normals.reshape(-1, 3)
 
-        uv_flat = self.model(coords_flat, normals_flat)
+        n = coords_flat.shape[0]
+        if n <= chunk_size:
+            uv_flat = self.model(coords_flat, normals_flat)
+        else:
+            chunks = []
+            for i in range(0, n, chunk_size):
+                uv_chunk = self.model(
+                    coords_flat[i : i + chunk_size],
+                    normals_flat[i : i + chunk_size],
+                )
+                chunks.append(uv_chunk)
+            uv_flat = torch.cat(chunks, dim=0)
 
         return uv_flat.reshape(*original_shape, 2)
 

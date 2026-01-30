@@ -78,7 +78,7 @@ def load_textures(
             tex = np.array(Image.open(tex_path).convert("RGB"))
         else:
             # Fallback to black image if texture missing
-            tex = np.zeros((256, 256, 3), dtype=np.uint8)
+            tex = np.zeros((512, 512, 3), dtype=np.uint8)
             print(f"Warning: Texture not found for {image_id}")
 
         textures.append(tex)

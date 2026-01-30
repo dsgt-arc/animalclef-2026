@@ -2,6 +2,7 @@
 """Train UV mapping network for each image in the dataset."""
 
 import json
+import time
 from pathlib import Path
 
 import numpy as np
@@ -10,36 +11,13 @@ import typer
 import yaml
 from PIL import Image
 from tqdm import tqdm
-from wildlife_datasets.datasets import SealID
+from wildlife_datasets.datasets import SealIDSegmented
 
 from unwrapping.normals import load_normals
 from unwrapping.unwrap import create_pixel_grid, unwrap_texture
 from unwrapping.uv_network import UVTrainer
 
 app = typer.Typer()
-
-
-def sample_pixels(
-    mask: np.ndarray,
-    batch_size: int,
-) -> np.ndarray:
-    """Sample pixel indices from masked region.
-
-    Args:
-        mask: Binary mask of valid pixels (H, W)
-        batch_size: Number of pixels to sample
-
-    Returns:
-        Array of sampled (y, x) indices, shape (N, 2)
-    """
-    valid_y, valid_x = np.where(mask)
-    n_valid = len(valid_y)
-
-    if n_valid <= batch_size:
-        return np.stack([valid_y, valid_x], axis=1)
-
-    indices = np.random.choice(n_valid, batch_size, replace=False)
-    return np.stack([valid_y[indices], valid_x[indices]], axis=1)
 
 
 def train_single_image(
@@ -49,8 +27,10 @@ def train_single_image(
     trainer: UVTrainer,
     pretrain_epochs: int = 100,
     train_epochs: int = 300,
-    batch_size: int = 4096,
+    batch_size: int = 0,
     verbose: bool = False,
+    writer=None,
+    image_idx: int = 0,
 ) -> dict:
     """Train UV mapping for a single image.
 
@@ -61,8 +41,10 @@ def train_single_image(
         trainer: UVTrainer instance
         pretrain_epochs: Number of pretraining epochs (smoothness only)
         train_epochs: Number of main training epochs
-        batch_size: Pixels per batch
+        batch_size: Pixels per batch (0 = all foreground pixels)
         verbose: Print progress
+        writer: Optional TensorBoard SummaryWriter
+        image_idx: Image index for TensorBoard logging
 
     Returns:
         Training statistics
@@ -73,22 +55,30 @@ def train_single_image(
     # Create normalized pixel coordinates
     coords_grid = create_pixel_grid(h, w, normalize=True)  # (H, W, 2)
 
+    # Pre-compute all foreground coords + normals and move to GPU once
+    valid_y, valid_x = np.where(mask)
+    all_coords = coords_grid[valid_y, valid_x]  # (N_fg, 2)
+    all_normals = normals[valid_y, valid_x]  # (N_fg, 3)
+    all_coords_t = torch.from_numpy(all_coords).float().to(device)
+    all_normals_t = torch.from_numpy(all_normals).float().to(device)
+    n_foreground = all_coords_t.shape[0]
+
+    use_subsampling = batch_size > 0 and batch_size < n_foreground
+
     total_epochs = pretrain_epochs + train_epochs
     trainer.setup_scheduler(total_epochs)
 
     losses = []
+    t0 = time.perf_counter()
 
     for epoch in range(total_epochs):
-        # Sample pixels from masked region
-        pixel_idx = sample_pixels(mask, batch_size)
-
-        # Get coordinates and normals for sampled pixels
-        coords = coords_grid[pixel_idx[:, 0], pixel_idx[:, 1]]  # (N, 2)
-        pixel_normals = normals[pixel_idx[:, 0], pixel_idx[:, 1]]  # (N, 3)
-
-        # Convert to tensors
-        coords_t = torch.from_numpy(coords).float().to(device)
-        normals_t = torch.from_numpy(pixel_normals).float().to(device)
+        if use_subsampling:
+            perm = torch.randperm(n_foreground, device=device)[:batch_size]
+            coords_t = all_coords_t[perm]
+            normals_t = all_normals_t[perm]
+        else:
+            coords_t = all_coords_t
+            normals_t = all_normals_t
 
         # Training step
         is_pretrain = epoch < pretrain_epochs
@@ -102,8 +92,65 @@ def train_single_image(
                 f"Epoch {epoch + 1}/{total_epochs} ({phase}): loss={loss_dict['total_loss']:.4f}"
             )
 
+        # TensorBoard logging every 10 epochs
+        if writer is not None and (epoch + 1) % 10 == 0:
+            global_step = image_idx * total_epochs + epoch
+            writer.add_scalar(
+                f"loss/total/image_{image_idx}", loss_dict["total_loss"], global_step
+            )
+            writer.add_scalar(
+                f"loss/smoothness/image_{image_idx}",
+                loss_dict["smoothness_loss"],
+                global_step,
+            )
+            writer.add_scalar(
+                f"loss/isometry/image_{image_idx}",
+                loss_dict["isometry_loss"],
+                global_step,
+            )
+
+    elapsed = time.perf_counter() - t0
+    final_loss = losses[-1]
+
+    # Compute convergence indicator: first epoch within 1.1x final loss
+    convergence_epoch = total_epochs
+    threshold = final_loss * 1.1
+    for i, loss_val in enumerate(losses):
+        if loss_val <= threshold:
+            convergence_epoch = i
+            break
+
+    # TensorBoard per-image summary
+    if writer is not None:
+        writer.add_scalar("throughput/seconds_per_image", elapsed, image_idx)
+        writer.add_scalar(
+            "throughput/epochs_per_second", total_epochs / elapsed, image_idx
+        )
+        writer.add_scalar("summary/final_loss", final_loss, image_idx)
+        writer.add_scalar("summary/foreground_pixels", n_foreground, image_idx)
+        writer.add_scalar("summary/convergence_epoch", convergence_epoch, image_idx)
+        if torch.cuda.is_available():
+            try:
+                writer.add_scalar(
+                    "gpu/utilization_pct",
+                    torch.cuda.utilization(),
+                    image_idx,
+                )
+            except ModuleNotFoundError:
+                pass
+            writer.add_scalar(
+                "gpu/memory_allocated_mb",
+                torch.cuda.memory_allocated() / 1e6,
+                image_idx,
+            )
+            writer.add_scalar(
+                "gpu/memory_reserved_mb",
+                torch.cuda.memory_reserved() / 1e6,
+                image_idx,
+            )
+
     return {
-        "final_loss": losses[-1],
+        "final_loss": final_loss,
         "mean_loss": np.mean(losses),
         "losses": losses,
     }
@@ -154,22 +201,36 @@ def train(
     normals_path = Path(normals_dir or config["normals"]["output_dir"]).expanduser()
     ckpt_path = Path(checkpoint_dir or config["artifacts"]["checkpoints"]).expanduser()
     tex_path = Path(texture_dir or config["unwrap"]["output_dir"]).expanduser()
+    logs_path = Path(config["artifacts"]["logs"]).expanduser()
 
     ckpt_path.mkdir(parents=True, exist_ok=True)
     if save_textures:
         tex_path.mkdir(parents=True, exist_ok=True)
 
+    # Setup TensorBoard
+    tb_dir = logs_path / "tensorboard"
+    tb_dir.mkdir(parents=True, exist_ok=True)
+    from torch.utils.tensorboard import SummaryWriter
+
+    writer = SummaryWriter(log_dir=str(tb_dir))
+    print(f"TensorBoard logs: {tb_dir}")
+
     # Training parameters
     uv_config = config["uv_network"]
     output_size = tuple(config["unwrap"]["output_size"])
 
+    segmented_root = Path(
+        config["dataset"].get("segmented_root", str(dataset_root) + "Segmented")
+    ).expanduser()
+
     print(f"Dataset root: {dataset_root}")
+    print(f"Segmented root: {segmented_root}")
     print(f"Normals directory: {normals_path}")
     print(f"Checkpoint directory: {ckpt_path}")
 
-    # Load dataset
-    print("Loading SealID dataset...")
-    dataset = SealID(str(dataset_root), img_load="full_mask")
+    # Load segmented dataset (background-removed images for mask + texture)
+    print("Loading SealIDSegmented dataset...")
+    dataset = SealIDSegmented(str(segmented_root), img_load="full")
 
     # Process images
     indices = range(len(dataset))
@@ -190,12 +251,12 @@ def train(
         if ckpt_file.exists():
             continue
 
-        # Load image with mask applied
-        img, _ = dataset[idx]
+        # Load segmented image (background already removed)
+        img = dataset[idx]
         if isinstance(img, Image.Image):
             img = np.array(img)
 
-        # Create mask from non-zero pixels (mask was applied by img_load='full_mask')
+        # Create mask from non-zero pixels (segmented images have black background)
         mask = img.sum(axis=-1) > 0
 
         # Load normals
@@ -203,6 +264,7 @@ def train(
         if not normal_file.exists():
             print(f"Warning: Normals not found for {image_id}, skipping")
             continue
+
         normals = load_normals(normal_file)
 
         # Initialize trainer for this image
@@ -224,6 +286,8 @@ def train(
             train_epochs=uv_config["train_epochs"],
             batch_size=uv_config["batch_size"],
             verbose=verbose,
+            writer=writer,
+            image_idx=idx,
         )
 
         # Save checkpoint
@@ -248,6 +312,8 @@ def train(
                 "final_loss": stats["final_loss"],
             }
         )
+
+    writer.close()
 
     # Save training summary
     summary_file = ckpt_path / "training_summary.json"

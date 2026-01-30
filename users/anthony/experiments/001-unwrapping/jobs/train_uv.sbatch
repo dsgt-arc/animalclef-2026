@@ -25,6 +25,10 @@ mkdir -p artifacts logs
 echo "Installing dependencies..."
 uv sync
 
+tb_dir="${scratch_dir}/artifacts/001-unwrapping/logs/tensorboard"
+echo "TensorBoard log directory: ${tb_dir}"
+echo "  View with: tensorboard --logdir ${tb_dir}"
+
 echo "Training UV mapping networks..."
 uv run python scripts/train_uv.py train --save-textures --verbose
 

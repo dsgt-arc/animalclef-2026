@@ -179,6 +179,38 @@ Libraries like `libigl` (`pip install libigl`) provide this as a one-liner:
 - **Disconnected components**: If the mask has holes, the mesh may have multiple
   connected components requiring separate solves.
 
+## Implementation Notes
+
+Issues encountered during initial implementation:
+
+1. **Memory blowup at full resolution (subsample=1)**: A 1455×2048 image has
+   ~1.27M foreground pixels. Delaunay triangulation on all of them creates a
+   1.27M-vertex mesh. The sparse Laplacian sub-matrix extraction
+   (`L[np.ix_(int_idx, int_idx)]`) tried to allocate a dense (1.27M × 1.27M)
+   intermediate array (5.85 TiB), causing `MemoryError`.
+
+   **Fix**: Auto-subsample to a configurable `max_vertices` budget (default
+   30,000). The UV is solved on the coarse mesh, then interpolated back to all
+   foreground pixels via `LinearNDInterpolator` (with nearest-neighbour fallback
+   for pixels outside the convex hull).
+
+2. **Sparse matrix indexing**: `L[np.ix_(rows, cols)]` on a CSC matrix can
+   create dense intermediates for large index arrays. Replaced with chained
+   CSR row-slicing then column-slicing: `L.tocsr()[rows][:, cols].tocsc()`.
+
+3. **COO assembly vs lil_matrix loops**: The original `compute_cotangent_weights`
+   used a Python for-loop over every triangle edge to fill a `lil_matrix`. This
+   is O(T) Python iterations. Replaced with fully vectorized COO construction —
+   all row/col/data arrays are built with numpy concatenation, then
+   `coo_matrix(...).tocsc()` sums duplicate entries automatically.
+
+4. **Home directory quota on PACE**: `uv run` creates a `.venv` in the project
+   directory by default. On PACE, the home filesystem has a quota (~10 GB) that
+   is too small for torch. The sbatch script sets
+   `UV_PROJECT_ENVIRONMENT=$TMPDIR/...` to use node-local scratch. For
+   interactive testing, use the shared scratch venv with
+   `UV_PROJECT_ENVIRONMENT=/path/to/scratch/.venv`.
+
 ## References
 
 - Floater, M.S. "Parametrization and smooth approximation of surface

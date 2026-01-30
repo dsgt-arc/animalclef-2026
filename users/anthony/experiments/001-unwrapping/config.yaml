@@ -4,7 +4,8 @@
 dataset:
   name: SealID
   root: ~/scratch/animalclef-2026/data/SealID
-  img_load: full_mask
+  segmented_root: ~/scratch/animalclef-2026/data/SealIDSegmented
+  img_load: full
 
 # Surface normal estimation
 normals:
@@ -20,12 +21,19 @@ uv_network:
   pretrain_epochs: 100
   train_epochs: 300
   learning_rate: 1.0e-3
-  batch_size: 4096  # Pixels per batch
+  batch_size: 32768  # pixels per batch (0 = all; bounded for large images on 16GB V100)
   clip_threshold: 10.0  # Partial derivative clipping threshold
+
+# Laplacian UV mapping (CPU-only alternative)
+laplacian:
+  subsample: 1
+  weight_type: cotangent
+  clamp_min: 1.0e-6
+  output_dir: ~/scratch/animalclef-2026/artifacts/001-unwrapping/textures-laplacian
 
 # Texture unwrapping
 unwrap:
-  output_size: [256, 256]  # Unwrapped texture resolution
+  output_size: [512, 512]  # Unwrapped texture resolution
   output_dir: ~/scratch/animalclef-2026/artifacts/001-unwrapping/textures
 
 # Evaluation
