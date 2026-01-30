@@ -2,6 +2,7 @@
 """Unwrap textures using Laplacian-based UV mapping (CPU-only, deterministic)."""
 
 import json
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +19,40 @@ from unwrapping.unwrap import unwrap_texture
 app = typer.Typer()
 
 
+def process_single_image(
+    image_id: str,
+    image_path: Path,
+    normals_path: Path,
+    tex_path: Path,
+    subsample: int,
+    clamp_min: float,
+    output_size: tuple[int, int],
+) -> dict | None:
+    """Process a single image: load, compute UV, unwrap, and save texture.
+
+    Returns a result dict on success, or None if skipped/failed.
+    """
+    tex_file = tex_path / f"{image_id}.png"
+    if tex_file.exists():
+        return None  # already done
+
+    normal_file = normals_path / f"{image_id}.npy"
+    if not normal_file.exists():
+        return None
+
+    img = np.array(Image.open(image_path).convert("RGB"))
+    mask = img.sum(axis=-1) > 0
+    normals = load_normals(normal_file)
+
+    uv_coords = compute_uv_coords(
+        mask, normals, subsample=subsample, clamp_min=clamp_min
+    )
+    texture = unwrap_texture(img, uv_coords, mask, output_size)
+
+    Image.fromarray(texture).save(tex_file)
+    return {"image_id": image_id}
+
+
 @app.command()
 def unwrap(
     config_path: Path = typer.Option(
@@ -31,6 +66,9 @@ def unwrap(
     ),
     limit: int | None = typer.Option(None, help="Limit number of images to process"),
     verbose: bool = typer.Option(False, help="Print progress details"),
+    shard_index: int = typer.Option(0, help="Shard index for distributed processing"),
+    num_shards: int = typer.Option(1, help="Total number of shards"),
+    workers: int = typer.Option(1, help="Number of parallel workers"),
 ):
     """Batch-unwrap all images using Laplacian UV mapping."""
     with open(config_path) as f:
@@ -58,70 +96,103 @@ def unwrap(
     print(f"Normals directory: {normals_path}")
     print(f"Texture output: {tex_path}")
     print(f"Subsample: {subsample}, clamp_min: {clamp_min}")
+    print(f"Shard: {shard_index}/{num_shards}, workers: {workers}")
 
     print("Loading SealIDSegmented dataset...")
     dataset = SealIDSegmented(str(segmented_root), img_load="full")
 
-    indices = range(len(dataset))
+    # Build list of (image_id, image_path) pairs
+    all_indices = list(range(len(dataset)))
     if limit:
-        indices = range(min(limit, len(dataset)))
+        all_indices = all_indices[: min(limit, len(dataset))]
 
-    print(f"Processing {len(indices)} images...")
+    # Interleaved sharding for even distribution of variable-cost images
+    shard_indices = all_indices[shard_index::num_shards]
+
+    image_tasks = []
+    for idx in shard_indices:
+        row = dataset.df.iloc[idx]
+        image_id = row.get("image_id", str(idx))
+        image_path = segmented_root / row["path"]
+        image_tasks.append((image_id, image_path))
+
+    print(
+        f"Processing {len(image_tasks)} images (shard {shard_index} of {num_shards})..."
+    )
 
     results = []
     skipped = 0
 
-    for idx in tqdm(indices):
-        row = dataset.df.iloc[idx]
-        image_id = row.get("image_id", str(idx))
+    if workers <= 1:
+        # Single-threaded path
+        for image_id, image_path in tqdm(image_tasks):
+            result = process_single_image(
+                image_id,
+                image_path,
+                normals_path,
+                tex_path,
+                subsample,
+                clamp_min,
+                output_size,
+            )
+            if result is None:
+                skipped += 1
+            else:
+                results.append(result)
+                if verbose:
+                    print(f"  {image_id}: texture saved")
+    else:
+        # Multiprocessing path
+        futures = {}
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            for image_id, image_path in image_tasks:
+                future = executor.submit(
+                    process_single_image,
+                    image_id,
+                    image_path,
+                    normals_path,
+                    tex_path,
+                    subsample,
+                    clamp_min,
+                    output_size,
+                )
+                futures[future] = image_id
 
-        # Resume support: skip if texture already exists
-        tex_file = tex_path / f"{image_id}.png"
-        if tex_file.exists():
-            skipped += 1
-            continue
+            for future in tqdm(as_completed(futures), total=len(futures)):
+                image_id = futures[future]
+                try:
+                    result = future.result()
+                    if result is None:
+                        skipped += 1
+                    else:
+                        results.append(result)
+                        if verbose:
+                            print(f"  {image_id}: texture saved")
+                except Exception as exc:
+                    print(f"  {image_id}: FAILED ({exc})")
 
-        img = dataset[idx]
-        if isinstance(img, Image.Image):
-            img = np.array(img)
+    print(
+        f"Done! {len(results)} processed, "
+        f"{skipped} skipped (already exist/missing normals)."
+    )
+    print(f"Textures saved to {tex_path}")
 
-        mask = img.sum(axis=-1) > 0
+    # Skip summary for sharded runs (incomplete data)
+    if num_shards > 1:
+        return
 
-        normal_file = normals_path / f"{image_id}.npy"
-        if not normal_file.exists():
-            print(f"Warning: Normals not found for {image_id}, skipping")
-            continue
-        normals = load_normals(normal_file)
-
-        uv_coords = compute_uv_coords(
-            mask, normals, subsample=subsample, clamp_min=clamp_min
-        )
-        texture = unwrap_texture(img, uv_coords, mask, output_size)
-
-        Image.fromarray(texture).save(tex_file)
-
-        results.append({"image_id": image_id})
-
-        if verbose:
-            n_fg = int(mask.sum())
-            print(f"  {image_id}: {n_fg} fg pixels -> texture saved")
-
-    # Save summary
     summary = {
         "method": "laplacian",
         "subsample": subsample,
         "clamp_min": clamp_min,
         "processed": len(results),
         "skipped_existing": skipped,
-        "total": len(indices),
+        "total": len(image_tasks),
         "images": results,
     }
     summary_file = tex_path / "summary.json"
     with open(summary_file, "w") as f:
         json.dump(summary, f, indent=2)
-
-    print(f"Done! {len(results)} processed, {skipped} skipped (already exist).")
-    print(f"Textures saved to {tex_path}")
 
 
 @app.command()

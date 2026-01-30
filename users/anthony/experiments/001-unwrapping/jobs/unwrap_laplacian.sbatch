@@ -3,11 +3,12 @@
 #SBATCH --account=paceship-dsgt_clef2026
 #SBATCH -N1 -n1 --cpus-per-task=8 --mem-per-cpu=4G
 #SBATCH -t60 -qembers
-#SBATCH --output=logs/slurm-laplacian-%j.out
+#SBATCH --array=0-9
+#SBATCH --output=logs/slurm-laplacian-%A_%a.out
 
 set -e
 
-echo "Job ID: $SLURM_JOB_ID | Node: $SLURM_NODELIST | Start: $(date)"
+echo "Job ID: $SLURM_JOB_ID | Array Task: $SLURM_ARRAY_TASK_ID | Node: $SLURM_NODELIST | Start: $(date)"
 
 # Setup environment for PACE cluster
 scratch_dir=$(realpath ~/scratch/animalclef-2026)
@@ -24,7 +25,11 @@ mkdir -p artifacts logs
 echo "Installing dependencies..."
 uv sync
 
-echo "Running Laplacian UV unwrapping..."
-uv run python scripts/unwrap_laplacian.py unwrap --verbose
+echo "Running Laplacian UV unwrapping (shard $SLURM_ARRAY_TASK_ID of 10)..."
+uv run python scripts/unwrap_laplacian.py unwrap \
+    --shard-index "$SLURM_ARRAY_TASK_ID" \
+    --num-shards 10 \
+    --workers 8 \
+    --verbose
 
 echo "End: $(date)"
