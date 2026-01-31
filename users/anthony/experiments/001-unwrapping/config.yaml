@@ -34,6 +34,13 @@ laplacian:
   output_dir: ~/scratch/animalclef-2026/artifacts/001-unwrapping/textures-laplacian
   uv_dir: ~/scratch/animalclef-2026/artifacts/001-unwrapping/uv-laplacian
 
+# LSCM UV mapping (CPU-only, via libigl)
+lscm:
+  subsample: 1
+  max_vertices: 30000
+  output_dir: ~/scratch/animalclef-2026/artifacts/001-unwrapping/textures-lscm
+  uv_dir: ~/scratch/animalclef-2026/artifacts/001-unwrapping/uv-lscm
+
 # Texture unwrapping
 unwrap:
   output_size: [512, 512]  # Unwrapped texture resolution

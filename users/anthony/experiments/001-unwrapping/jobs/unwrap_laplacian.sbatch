@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=001-laplacian
 #SBATCH --account=paceship-dsgt_clef2026
-#SBATCH -N1 -n1 --cpus-per-task=8 --mem-per-cpu=4G
+#SBATCH -N1 -n1 --cpus-per-task=8 --mem-per-cpu=8G
 #SBATCH -t60 -qembers
 #SBATCH --array=0-9
 #SBATCH --output=logs/slurm-laplacian-%A_%a.out
