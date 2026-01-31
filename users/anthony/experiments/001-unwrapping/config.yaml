@@ -20,9 +20,11 @@ uv_network:
   num_layers: 6
   pretrain_epochs: 100
   train_epochs: 300
-  learning_rate: 1.0e-3
-  batch_size: 32768  # pixels per batch (0 = all; bounded for large images on 16GB V100)
+  learning_rate: 1.0e-4  # Paper uses 1e-4 (was 1e-3)
+  batch_size: 4096  # Jacobian triples VRAM per sample (was 32768)
   clip_threshold: 10.0  # Partial derivative clipping threshold
+  lambda_prox: 0.2  # Weight for proxy (identity) loss
+  lambda_z: 0.01  # Weight for normal direction loss
 
 # Laplacian UV mapping (CPU-only alternative)
 laplacian:
@@ -30,6 +32,7 @@ laplacian:
   weight_type: cotangent
   clamp_min: 1.0e-6
   output_dir: ~/scratch/animalclef-2026/artifacts/001-unwrapping/textures-laplacian
+  uv_dir: ~/scratch/animalclef-2026/artifacts/001-unwrapping/uv-laplacian
 
 # Texture unwrapping
 unwrap:

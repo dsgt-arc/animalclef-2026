@@ -3,8 +3,9 @@
 #SBATCH --account=paceship-dsgt_clef2026
 #SBATCH -N1 -n1 --cpus-per-task=8 --mem-per-cpu=4G
 #SBATCH --gres=gpu:1
-#SBATCH -t240 -qembers
-#SBATCH --output=logs/slurm-train-%j.out
+#SBATCH --array=0-9
+#SBATCH -t120 -qembers
+#SBATCH --output=logs/slurm-train-%A_%a.out
 
 set -e
 
@@ -29,7 +30,10 @@ tb_dir="${scratch_dir}/artifacts/001-unwrapping/logs/tensorboard"
 echo "TensorBoard log directory: ${tb_dir}"
 echo "  View with: tensorboard --logdir ${tb_dir}"
 
-echo "Training UV mapping networks..."
-uv run python scripts/train_uv.py train --save-textures --verbose
+echo "Training UV mapping networks (shard ${SLURM_ARRAY_TASK_ID}/10)..."
+uv run python scripts/train_uv.py train \
+    --shard-index "$SLURM_ARRAY_TASK_ID" \
+    --num-shards 10 \
+    --save-textures --verbose
 
 echo "End: $(date)"

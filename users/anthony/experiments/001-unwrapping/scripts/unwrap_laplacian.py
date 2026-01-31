@@ -27,13 +27,19 @@ def process_single_image(
     subsample: int,
     clamp_min: float,
     output_size: tuple[int, int],
+    uv_path: Path | None = None,
 ) -> dict | None:
     """Process a single image: load, compute UV, unwrap, and save texture.
 
     Returns a result dict on success, or None if skipped/failed.
     """
     tex_file = tex_path / f"{image_id}.png"
-    if tex_file.exists():
+    uv_file = uv_path / f"{image_id}.npy" if uv_path else None
+
+    # Skip if all outputs already exist
+    tex_exists = tex_file.exists()
+    uv_exists = uv_file.exists() if uv_file else True
+    if tex_exists and uv_exists:
         return None  # already done
 
     normal_file = normals_path / f"{image_id}.npy"
@@ -47,9 +53,15 @@ def process_single_image(
     uv_coords = compute_uv_coords(
         mask, normals, subsample=subsample, clamp_min=clamp_min
     )
-    texture = unwrap_texture(img, uv_coords, mask, output_size)
 
-    Image.fromarray(texture).save(tex_file)
+    # Save raw UV coordinates for downstream use (e.g. MLP proxy target)
+    if uv_file and not uv_exists:
+        np.save(uv_file, uv_coords.astype(np.float32))
+
+    if not tex_exists:
+        texture = unwrap_texture(img, uv_coords, mask, output_size)
+        Image.fromarray(texture).save(tex_file)
+
     return {"image_id": image_id}
 
 
@@ -81,11 +93,16 @@ def unwrap(
     tex_path = Path(
         texture_dir or lap_config.get("output_dir", config["unwrap"]["output_dir"])
     ).expanduser()
+    uv_path = (
+        Path(lap_config["uv_dir"]).expanduser() if "uv_dir" in lap_config else None
+    )
     subsample = lap_config.get("subsample", 1)
     clamp_min = lap_config.get("clamp_min", 1e-6)
     output_size = tuple(config["unwrap"]["output_size"])
 
     tex_path.mkdir(parents=True, exist_ok=True)
+    if uv_path:
+        uv_path.mkdir(parents=True, exist_ok=True)
 
     segmented_root = Path(
         config["dataset"].get("segmented_root", str(dataset_root) + "Segmented")
@@ -95,6 +112,8 @@ def unwrap(
     print(f"Segmented root: {segmented_root}")
     print(f"Normals directory: {normals_path}")
     print(f"Texture output: {tex_path}")
+    if uv_path:
+        print(f"UV coords output: {uv_path}")
     print(f"Subsample: {subsample}, clamp_min: {clamp_min}")
     print(f"Shard: {shard_index}/{num_shards}, workers: {workers}")
 
@@ -134,6 +153,7 @@ def unwrap(
                 subsample,
                 clamp_min,
                 output_size,
+                uv_path=uv_path,
             )
             if result is None:
                 skipped += 1
@@ -155,6 +175,7 @@ def unwrap(
                     subsample,
                     clamp_min,
                     output_size,
+                    uv_path,
                 )
                 futures[future] = image_id
 
@@ -200,6 +221,7 @@ def unwrap_single(
     image_path: Path = typer.Argument(..., help="Path to input image"),
     normals_path: Path = typer.Argument(..., help="Path to normals .npy file"),
     output_path: Path = typer.Argument(..., help="Path to save unwrapped texture"),
+    uv_output: Path | None = typer.Option(None, help="Path to save UV coords (.npy)"),
     subsample: int = typer.Option(1, help="Vertex subsampling factor"),
     clamp_min: float = typer.Option(1e-6, help="Minimum cotangent weight"),
     output_size: int = typer.Option(256, help="Output texture size (square)"),
@@ -214,6 +236,12 @@ def unwrap_single(
     uv_coords = compute_uv_coords(
         mask, normals, subsample=subsample, clamp_min=clamp_min
     )
+
+    if uv_output:
+        uv_output.parent.mkdir(parents=True, exist_ok=True)
+        np.save(uv_output, uv_coords.astype(np.float32))
+        print(f"Saved UV coords to {uv_output}")
+
     texture = unwrap_texture(img, uv_coords, mask, (output_size, output_size))
 
     output_path.parent.mkdir(parents=True, exist_ok=True)

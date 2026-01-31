@@ -1,8 +1,13 @@
-"""UV mapping network with Fourier positional encoding."""
+"""UV mapping network with Fourier positional encoding.
+
+Loss functions follow Jafarian et al. "Normal-guided UV Mapping" (CVPR 2023),
+with the Algasov gradient-clipping modification.
+"""
 
 import math
 
 import torch
+import torch.autograd as autograd
 import torch.nn as nn
 
 
@@ -120,145 +125,113 @@ class UVMappingMLP(nn.Module):
         return uv
 
 
-def compute_isometry_loss(
+def compute_jacobian_isometry_loss(
     uv: torch.Tensor,
     coords: torch.Tensor,
     normals: torch.Tensor,
-    neighbor_offsets: torch.Tensor,
-    mask: torch.Tensor | None = None,
     clip_threshold: float = 10.0,
 ) -> torch.Tensor:
-    """Compute isometry loss that preserves local distances.
+    """Jacobian-based isometry loss from Jafarian et al. (CVPR 2023).
 
-    The loss encourages distances on the 3D surface (approximated using normals)
-    to equal distances in UV space.
-
-    Args:
-        uv: UV coordinates of shape (N, 2)
-        coords: Pixel coordinates of shape (N, 2)
-        normals: Surface normals of shape (N, 3)
-        neighbor_offsets: Pixel offsets to neighbors, shape (K, 2)
-        mask: Optional mask for valid pixels, shape (H, W)
-        clip_threshold: Threshold for clipping partial derivatives
-
-    Returns:
-        Scalar loss value
-    """
-    # This is a simplified isometry loss
-    # Full implementation would compute local surface distances using normals
-
-    # Compute gradients of UV w.r.t. pixel coordinates
-    # Using finite differences with neighbors
-
-    # For now, implement a basic smoothness + isometry approximation
-    # The full loss from Jafarian et al. requires more complex computation
-
-    device = uv.device
-    n_points = uv.shape[0]
-
-    if n_points < 2:
-        # Return zero loss that still has gradient connection
-        return (uv.sum() * 0.0).squeeze()
-
-    # Sample random pairs of nearby points
-    n_pairs = min(n_points * 4, 50000)
-    idx1 = torch.randint(0, n_points, (n_pairs,), device=device)
-    idx2 = torch.randint(0, n_points, (n_pairs,), device=device)
-
-    # Compute distances in pixel space
-    pixel_dist = torch.norm(coords[idx1] - coords[idx2], dim=-1)
-
-    # Only consider nearby pixels (within ~5% of image diagonal)
-    nearby_mask = pixel_dist < 0.1
-    if nearby_mask.sum() == 0:
-        # Return zero loss that still has gradient connection
-        return (uv.sum() * 0.0).squeeze()
-
-    idx1 = idx1[nearby_mask]
-    idx2 = idx2[nearby_mask]
-    pixel_dist = pixel_dist[nearby_mask]
-
-    # Compute distances in UV space
-    uv_dist = torch.norm(uv[idx1] - uv[idx2], dim=-1)
-
-    # Compute "3D surface distance" approximation using normals
-    # This is simplified - full version would integrate along surface
-    normal_dot = (normals[idx1] * normals[idx2]).sum(dim=-1)
-    # Higher curvature (different normals) means longer surface path
-    curvature_factor = 1.0 + 0.5 * (1.0 - normal_dot.clamp(-1, 1))
-    surface_dist = pixel_dist * curvature_factor
-
-    # Isometry loss: UV distance should match surface distance (up to scale)
-    # Use ratio to be scale-invariant
-    ratio = uv_dist / (surface_dist + 1e-8)
-
-    # Clip extreme ratios (partial derivative clipping)
-    ratio = ratio.clamp(1.0 / clip_threshold, clip_threshold)
-
-    # Loss: variance of the ratio (should be constant if isometric)
-    loss = ratio.var()
-
-    # Add regularization to prevent UV collapse
-    uv_range = uv.max(dim=0).values - uv.min(dim=0).values
-    collapse_penalty = torch.relu(0.1 - uv_range.min())
-
-    return loss + collapse_penalty
-
-
-def compute_smoothness_loss(
-    uv: torch.Tensor,
-    coords: torch.Tensor,
-    clip_threshold: float = 10.0,
-) -> torch.Tensor:
-    """Compute smoothness loss for UV mapping.
-
-    Encourages UV mapping to vary smoothly across the image.
+    Computes L_iso = ||f_u x f_v - N||^2 where f_u, f_v are tangent vectors
+    of the inverse map f: (u,v) -> (x,y,z), derived from the Jacobian of
+    g: (x,y) -> (u,v) and the surface normal N.
 
     Args:
-        uv: UV coordinates of shape (N, 2)
-        coords: Pixel coordinates of shape (N, 2)
-        clip_threshold: Threshold for clipping gradients
+        uv: UV coordinates of shape (N, 2), from a forward pass where
+            coords has requires_grad=True.
+        coords: Pixel coordinates of shape (N, 2) with requires_grad=True.
+        normals: Surface normals of shape (N, 3).
+        clip_threshold: Clamp magnitude for Jacobian entries.
 
     Returns:
-        Scalar loss value
+        Scalar loss value.
     """
-    device = uv.device
-    n_points = uv.shape[0]
+    # 1. Jacobian of g:(x,y)->(u,v) via autograd
+    du_dxy = autograd.grad(uv[:, 0].sum(), coords, create_graph=True)[0]  # (N, 2)
+    dv_dxy = autograd.grad(uv[:, 1].sum(), coords, create_graph=True)[0]  # (N, 2)
 
-    if n_points < 2:
-        # Return zero loss that still has gradient connection
-        return (uv.sum() * 0.0).squeeze()
+    # 2. Clip partials (Algasov modification for stability)
+    du_dxy = du_dxy.clamp(-clip_threshold, clip_threshold)
+    dv_dxy = dv_dxy.clamp(-clip_threshold, clip_threshold)
 
-    # Sample random pairs
-    n_pairs = min(n_points * 4, 50000)
-    idx1 = torch.randint(0, n_points, (n_pairs,), device=device)
-    idx2 = torch.randint(0, n_points, (n_pairs,), device=device)
+    # 3. Invert 2x2 Jacobian J = [[du/dx, du/dy],[dv/dx, dv/dy]]
+    #    J^{-1} gives tangent-plane components of f_u, f_v:
+    #      f_u_xy = (1/det) * [ dv/dy, -dv/dx]
+    #      f_v_xy = (1/det) * [-du/dy,  du/dx]
+    det = du_dxy[:, 0] * dv_dxy[:, 1] - du_dxy[:, 1] * dv_dxy[:, 0]
+    det = torch.sign(det) * det.abs().clamp(min=1e-8)  # preserve sign, avoid /0
 
-    # Compute pixel distances
-    pixel_diff = coords[idx1] - coords[idx2]
-    pixel_dist = torch.norm(pixel_diff, dim=-1)
+    f_u_x = dv_dxy[:, 1] / det
+    f_u_y = -dv_dxy[:, 0] / det
+    f_v_x = -du_dxy[:, 1] / det
+    f_v_y = du_dxy[:, 0] / det
 
-    # Only consider adjacent pixels
-    adjacent_mask = (pixel_dist > 0) & (pixel_dist < 0.02)
-    if adjacent_mask.sum() == 0:
-        # Return zero loss that still has gradient connection
-        return (uv.sum() * 0.0).squeeze()
+    # 4. Solve for z-components from N = f_u x f_v (cross-product constraint)
+    #    The cross product f_u x f_v should equal the normal N.
+    #    Given xy-components, the z-components satisfy a 2x2 linear system:
+    #      [[-f_v_y, f_u_y], [f_v_x, -f_u_x]] @ [f_u_z, f_v_z]^T = [Nx, Ny]
+    nx, ny, nz = normals[:, 0], normals[:, 1], normals[:, 2]
 
-    idx1 = idx1[adjacent_mask]
-    idx2 = idx2[adjacent_mask]
-    pixel_dist = pixel_dist[adjacent_mask]
+    a11 = -f_v_y
+    a12 = f_u_y
+    a21 = f_v_x
+    a22 = -f_u_x
+    det2 = a11 * a22 - a12 * a21
+    det2 = torch.sign(det2) * det2.abs().clamp(min=1e-8)
 
-    # Compute UV gradients
-    uv_diff = uv[idx1] - uv[idx2]
-    uv_grad = torch.norm(uv_diff, dim=-1) / (pixel_dist + 1e-8)
+    f_u_z = (a22 * nx - a12 * ny) / det2
+    f_v_z = (-a21 * nx + a11 * ny) / det2
 
-    # Clip extreme gradients
-    uv_grad = uv_grad.clamp(0, clip_threshold)
+    # 5. Construct full 3D tangent vectors and compute their cross product
+    # f_u = (f_u_x, f_u_y, f_u_z), f_v = (f_v_x, f_v_y, f_v_z)
+    cross_x = f_u_y * f_v_z - f_u_z * f_v_y
+    cross_y = f_u_z * f_v_x - f_u_x * f_v_z
+    cross_z = f_u_x * f_v_y - f_u_y * f_v_x
 
-    # Penalize large gradients (encourage smoothness)
-    loss = (uv_grad**2).mean()
+    # 6. L_iso = ||f_u x f_v - N||^2
+    loss = ((cross_x - nx) ** 2 + (cross_y - ny) ** 2 + (cross_z - nz) ** 2).mean()
 
     return loss
+
+
+def compute_proxy_loss(
+    uv: torch.Tensor,
+    coords: torch.Tensor,
+) -> torch.Tensor:
+    """Proxy loss: encourage UV to approximate identity mapping.
+
+    L_prox = ||g(x) - x||^2
+
+    Used as a warm-start during pretraining so the network begins near the
+    identity before isometry loss takes over.
+
+    Args:
+        uv: UV coordinates of shape (N, 2).
+        coords: Pixel coordinates of shape (N, 2).
+
+    Returns:
+        Scalar loss value.
+    """
+    return ((uv - coords) ** 2).sum(dim=-1).mean()
+
+
+def compute_normal_direction_loss(
+    normals: torch.Tensor,
+) -> torch.Tensor:
+    """Penalise inward-facing normals.
+
+    L_z = mean(max(0, -N_z))
+
+    Encourages surface normals to point toward the camera (positive z).
+
+    Args:
+        normals: Surface normals of shape (N, 3).
+
+    Returns:
+        Scalar loss value.
+    """
+    return torch.relu(-normals[:, 2]).mean()
 
 
 class UVTrainer:
@@ -269,8 +242,10 @@ class UVTrainer:
         num_frequencies: int = 10,
         hidden_dim: int = 256,
         num_layers: int = 6,
-        learning_rate: float = 1e-3,
+        learning_rate: float = 1e-4,
         clip_threshold: float = 10.0,
+        lambda_prox: float = 0.2,
+        lambda_z: float = 0.01,
         device: str | None = None,
     ):
         """Initialize trainer.
@@ -281,11 +256,15 @@ class UVTrainer:
             num_layers: Number of MLP layers
             learning_rate: Initial learning rate
             clip_threshold: Gradient clipping threshold
+            lambda_prox: Weight for proxy (identity) loss
+            lambda_z: Weight for normal direction loss
             device: Device for training
         """
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.learning_rate = learning_rate
         self.clip_threshold = clip_threshold
+        self.lambda_prox = lambda_prox
+        self.lambda_z = lambda_z
 
         self.model = UVMappingMLP(
             num_frequencies=num_frequencies,
@@ -314,10 +293,14 @@ class UVTrainer:
     ) -> dict[str, float]:
         """Perform one training step.
 
+        Pretrain phase uses only proxy loss (identity anchor).
+        Main phase uses L_iso + lambda_prox * L_prox + lambda_z * L_z.
+
         Args:
-            coords: Pixel coordinates (N, 2), normalized to [0, 1]
+            coords: Pixel coordinates (N, 2), normalized to [0, 1].
+                Must have requires_grad=True for the main phase.
             normals: Surface normals (N, 3)
-            pretrain: If True, only use smoothness loss
+            pretrain: If True, only use proxy loss
 
         Returns:
             Dictionary of loss values
@@ -328,21 +311,23 @@ class UVTrainer:
         # Forward pass
         uv = self.model(coords, normals)
 
-        # Compute losses
-        smoothness_loss = compute_smoothness_loss(uv, coords, self.clip_threshold)
+        # Proxy loss (used in both phases)
+        proxy_loss = compute_proxy_loss(uv, coords)
 
         if pretrain:
-            total_loss = smoothness_loss
-            isometry_loss = torch.tensor(0.0)
+            total_loss = proxy_loss
+            iso_loss_val = 0.0
+            nz_loss_val = 0.0
         else:
-            isometry_loss = compute_isometry_loss(
-                uv,
-                coords,
-                normals,
-                neighbor_offsets=torch.tensor([[1, 0], [0, 1]], device=self.device),
-                clip_threshold=self.clip_threshold,
+            iso_loss = compute_jacobian_isometry_loss(
+                uv, coords, normals, self.clip_threshold
             )
-            total_loss = isometry_loss + 0.1 * smoothness_loss
+            nz_loss = compute_normal_direction_loss(normals)
+            total_loss = (
+                iso_loss + self.lambda_prox * proxy_loss + self.lambda_z * nz_loss
+            )
+            iso_loss_val = iso_loss.item()
+            nz_loss_val = nz_loss.item()
 
         # Backward pass
         total_loss.backward()
@@ -353,8 +338,9 @@ class UVTrainer:
 
         return {
             "total_loss": total_loss.item(),
-            "isometry_loss": isometry_loss.item() if not pretrain else 0.0,
-            "smoothness_loss": smoothness_loss.item(),
+            "isometry_loss": iso_loss_val,
+            "proxy_loss": proxy_loss.item(),
+            "normal_z_loss": nz_loss_val,
         }
 
     @torch.no_grad()

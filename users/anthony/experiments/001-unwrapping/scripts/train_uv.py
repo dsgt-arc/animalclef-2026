@@ -59,7 +59,7 @@ def train_single_image(
     valid_y, valid_x = np.where(mask)
     all_coords = coords_grid[valid_y, valid_x]  # (N_fg, 2)
     all_normals = normals[valid_y, valid_x]  # (N_fg, 3)
-    all_coords_t = torch.from_numpy(all_coords).float().to(device)
+    all_coords_t = torch.from_numpy(all_coords).float().to(device).requires_grad_(True)
     all_normals_t = torch.from_numpy(all_normals).float().to(device)
     n_foreground = all_coords_t.shape[0]
 
@@ -74,7 +74,8 @@ def train_single_image(
     for epoch in range(total_epochs):
         if use_subsampling:
             perm = torch.randperm(n_foreground, device=device)[:batch_size]
-            coords_t = all_coords_t[perm]
+            # Indexing detaches; re-enable grad for Jacobian computation
+            coords_t = all_coords_t[perm].detach().requires_grad_(True)
             normals_t = all_normals_t[perm]
         else:
             coords_t = all_coords_t
@@ -99,13 +100,18 @@ def train_single_image(
                 f"loss/total/image_{image_idx}", loss_dict["total_loss"], global_step
             )
             writer.add_scalar(
-                f"loss/smoothness/image_{image_idx}",
-                loss_dict["smoothness_loss"],
+                f"loss/proxy/image_{image_idx}",
+                loss_dict["proxy_loss"],
                 global_step,
             )
             writer.add_scalar(
                 f"loss/isometry/image_{image_idx}",
                 loss_dict["isometry_loss"],
+                global_step,
+            )
+            writer.add_scalar(
+                f"loss/normal_z/image_{image_idx}",
+                loss_dict["normal_z_loss"],
                 global_step,
             )
 
@@ -190,6 +196,14 @@ def train(
         False,
         help="Print training progress",
     ),
+    shard_index: int = typer.Option(
+        0,
+        help="Shard index for distributed processing",
+    ),
+    num_shards: int = typer.Option(
+        1,
+        help="Total number of shards",
+    ),
 ):
     """Train UV mapping network for each image in the dataset."""
     # Load config
@@ -232,23 +246,30 @@ def train(
     print("Loading SealIDSegmented dataset...")
     dataset = SealIDSegmented(str(segmented_root), img_load="full")
 
-    # Process images
-    indices = range(len(dataset))
+    # Build index list with optional limit, then shard
+    all_indices = list(range(len(dataset)))
     if limit:
-        indices = range(min(limit, len(dataset)))
+        all_indices = all_indices[: min(limit, len(dataset))]
 
-    print(f"Training UV mapping for {len(indices)} images...")
+    # Interleaved sharding for even distribution of variable-cost images
+    shard_indices = all_indices[shard_index::num_shards]
+
+    print(
+        f"Training UV mapping for {len(shard_indices)} images "
+        f"(shard {shard_index}/{num_shards})..."
+    )
 
     results = []
 
-    for idx in tqdm(indices):
+    for idx in tqdm(shard_indices):
         # Get image info
         row = dataset.df.iloc[idx]
         image_id = row.get("image_id", str(idx))
 
-        # Check if already processed
+        # Skip if checkpoint (and texture if requested) already exist
         ckpt_file = ckpt_path / f"{image_id}.pt"
-        if ckpt_file.exists():
+        tex_file = tex_path / f"{image_id}.png"
+        if ckpt_file.exists() and (not save_textures or tex_file.exists()):
             continue
 
         # Load segmented image (background already removed)
@@ -274,6 +295,8 @@ def train(
             num_layers=uv_config["num_layers"],
             learning_rate=uv_config["learning_rate"],
             clip_threshold=uv_config["clip_threshold"],
+            lambda_prox=uv_config.get("lambda_prox", 0.2),
+            lambda_z=uv_config.get("lambda_z", 0.01),
         )
 
         # Train
@@ -314,6 +337,13 @@ def train(
         )
 
     writer.close()
+
+    # Skip summary for sharded runs (incomplete data)
+    if num_shards > 1:
+        print(f"Done shard {shard_index}! Checkpoints saved to {ckpt_path}")
+        if save_textures:
+            print(f"Textures saved to {tex_path}")
+        return
 
     # Save training summary
     summary_file = ckpt_path / "training_summary.json"
