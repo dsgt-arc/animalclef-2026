@@ -79,6 +79,40 @@ This experiment reproduces the pipeline from "Unsupervised Pelage Pattern Unwrap
 - **Working run**: Job 3641417 running successfully. Processing ~20-60s/image
   depending on foreground size, 2080 total images.
 
+### 2026-01-31: Fix MLP loss formulation + pipeline updates
+
+**MLP loss rewrite:**
+
+- Replaced broken pairwise-distance isometry and smoothness losses with the
+  correct Jacobian-based formulation from Jafarian et al. (CVPR 2023):
+  - **L_iso**: Jacobian singular values should equal 1 (conformal mapping)
+  - **L_prox**: Proxy loss to keep UV coords near the surface normal hint
+  - **L_z**: Normal direction loss enforcing consistent z-axis alignment
+- Removed old `compute_isometry_loss` and `compute_smoothness_loss` functions
+
+**Config changes (`config.yaml`):**
+
+- Learning rate: 1e-3 → 5e-4
+- Batch size: 32768 → 16384
+- New loss weights: `lambda_iso: 1.0`, `lambda_prox: 0.1`, `lambda_z: 0.01`
+
+**Training pipeline (`train_uv.py`, `train_uv.sbatch`):**
+
+- Added `--shard-index` / `--num-shards` support for parallel training across
+  multiple SLURM jobs
+- Updated sbatch to use array jobs with sharding
+
+**Laplacian pipeline (`unwrap_laplacian.py`):**
+
+- Now saves raw UV coordinates (`.npz`) alongside rendered textures for
+  downstream comparison and evaluation
+
+**Next steps:**
+
+- Run the fixed MLP pipeline on SealID and inspect loss curves in TensorBoard
+- Compare MLP-unwrapped textures to Laplacian baseline side-by-side
+- Evaluate re-ID (DISK+LightGlue) on both unwrapping methods
+
 ## References
 
 - Paper: "Unsupervised Pelage Pattern Unwrapping for Animal Re-identification" (Algasov et al. 2025)
