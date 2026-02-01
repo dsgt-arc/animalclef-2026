@@ -1,6 +1,8 @@
-"""Texture unwrapping via Delaunay triangulation and barycentric interpolation."""
+"""Texture unwrapping via Delaunay triangulation, barycentric interpolation, and griddata remap."""
 
 import numpy as np
+from scipy.interpolate import griddata
+from scipy.ndimage import gaussian_filter
 from scipy.spatial import Delaunay
 
 
@@ -197,6 +199,111 @@ def unwrap_texture(
     texture = interpolate_colors(image, uv_coords, mask, output_size)
 
     return texture
+
+
+def smooth_uv_field(
+    uv_coords: np.ndarray,
+    mask: np.ndarray,
+    sigma: float = 2.0,
+) -> np.ndarray:
+    """Apply Gaussian smoothing to a UV field within a foreground mask.
+
+    Args:
+        uv_coords: UV coordinates, shape (H, W, 2)
+        mask: Binary mask of valid pixels, shape (H, W)
+        sigma: Gaussian kernel sigma
+
+    Returns:
+        Smoothed UV coordinates, shape (H, W, 2)
+    """
+    mask_bool = mask.astype(bool)
+    smoothed = np.zeros_like(uv_coords)
+
+    for c in range(2):
+        channel = np.zeros_like(uv_coords[..., c])
+        channel[mask_bool] = uv_coords[..., c][mask_bool]
+
+        # Smooth the values and the mask separately, then divide to handle edges
+        smoothed_vals = gaussian_filter(channel, sigma=sigma)
+        smoothed_mask = gaussian_filter(mask_bool.astype(np.float64), sigma=sigma)
+        smoothed_mask = np.maximum(smoothed_mask, 1e-8)
+
+        result = smoothed_vals / smoothed_mask
+        result[~mask_bool] = 0.0
+        smoothed[..., c] = result
+
+    return smoothed
+
+
+def unwrap_texture_remap(
+    image: np.ndarray,
+    uv_coords: np.ndarray,
+    mask: np.ndarray | None = None,
+    output_size: tuple[int, int] = (256, 256),
+) -> np.ndarray:
+    """Unwrap image texture using griddata scattered interpolation.
+
+    More robust than Delaunay for noisy UV fields (e.g. from MLP/SIREN).
+    Uses linear interpolation with nearest-neighbor fallback for gaps.
+
+    Args:
+        image: Input image, shape (H, W, 3)
+        uv_coords: UV coordinates for each pixel, shape (H, W, 2)
+        mask: Optional binary mask of valid pixels. If None, use non-zero pixels.
+        output_size: Size of output texture (H, W)
+
+    Returns:
+        Unwrapped texture image of shape (output_H, output_W, 3)
+    """
+    h, w = image.shape[:2]
+    out_h, out_w = output_size
+
+    if mask is None:
+        mask = image.sum(axis=-1) > 0
+    mask = mask.astype(bool)
+
+    # Get foreground pixel UV coords and colors
+    mask_y, mask_x = np.where(mask)
+    n_points = len(mask_y)
+
+    if n_points < 3:
+        return np.zeros((out_h, out_w, 3), dtype=np.uint8)
+
+    uv_masked = uv_coords[mask_y, mask_x]  # (N, 2)
+    colors_masked = image[mask_y, mask_x].astype(np.float64)  # (N, 3)
+
+    # Normalize UV to [0, 1]
+    uv_min = uv_masked.min(axis=0)
+    uv_max = uv_masked.max(axis=0)
+    uv_range = uv_max - uv_min
+    uv_range = np.where(uv_range > 0, uv_range, 1.0)
+    uv_normalized = (uv_masked - uv_min) / uv_range
+
+    # Build output grid in [0, 1]
+    grid_y, grid_x = np.mgrid[0:out_h, 0:out_w]
+    grid_x = grid_x.astype(np.float64) / max(out_w - 1, 1)
+    grid_y = grid_y.astype(np.float64) / max(out_h - 1, 1)
+
+    # Interpolate each color channel with griddata
+    output_texture = np.zeros((out_h, out_w, 3), dtype=np.float64)
+    for c in range(3):
+        # Linear interpolation first
+        filled = griddata(
+            uv_normalized, colors_masked[:, c], (grid_x, grid_y), method="linear"
+        )
+        # Nearest-neighbor fallback for NaN gaps
+        nan_mask = np.isnan(filled)
+        if nan_mask.any():
+            nearest = griddata(
+                uv_normalized,
+                colors_masked[:, c],
+                (grid_x[nan_mask], grid_y[nan_mask]),
+                method="nearest",
+            )
+            filled[nan_mask] = nearest
+        output_texture[..., c] = filled
+
+    return np.clip(output_texture, 0, 255).astype(np.uint8)
 
 
 def batch_unwrap(

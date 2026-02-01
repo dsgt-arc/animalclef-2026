@@ -14,7 +14,12 @@ from tqdm import tqdm
 from wildlife_datasets.datasets import SealIDSegmented
 
 from unwrapping.normals import load_normals
-from unwrapping.unwrap import create_pixel_grid, unwrap_texture
+from unwrapping.unwrap import (
+    create_pixel_grid,
+    smooth_uv_field,
+    unwrap_texture,
+    unwrap_texture_remap,
+)
 from unwrapping.uv_network import UVTrainer
 
 app = typer.Typer()
@@ -415,8 +420,16 @@ def train_single(
         "fourier",
         help="Network architecture: 'fourier' or 'siren'",
     ),
-    lambda_prox: float = typer.Option(0.2, help="Proxy loss weight"),
-    lambda_conformal: float = typer.Option(0.1, help="Conformal regularization weight"),
+    lambda_prox: float = typer.Option(1.0, help="Proxy loss weight"),
+    lambda_conformal: float = typer.Option(0.0, help="Conformal regularization weight"),
+    unwrap_method: str = typer.Option(
+        "remap",
+        help="Unwrap method: 'delaunay' (original) or 'remap' (griddata, better for noisy UVs)",
+    ),
+    uv_sigma: float = typer.Option(
+        0.0,
+        help="Gaussian smoothing sigma for UV field (0 = disabled)",
+    ),
 ):
     """Train UV mapping for a single image."""
     # Load image
@@ -479,7 +492,19 @@ def train_single(
     normals_t = torch.from_numpy(normals).float().to(trainer.device)
 
     uv_coords = trainer.predict(coords_t, normals_t).cpu().numpy()
-    texture = unwrap_texture(img, uv_coords, mask)
+
+    # Optional UV smoothing
+    if uv_sigma > 0:
+        print(f"Smoothing UV field with sigma={uv_sigma}")
+        uv_coords = smooth_uv_field(uv_coords, mask, sigma=uv_sigma)
+
+    # Unwrap with selected method
+    if unwrap_method == "remap":
+        print("Using griddata remap unwrapping")
+        texture = unwrap_texture_remap(img, uv_coords, mask)
+    else:
+        print("Using Delaunay unwrapping")
+        texture = unwrap_texture(img, uv_coords, mask)
 
     Image.fromarray(texture).save(output_path)
     print(f"Saved unwrapped texture to {output_path}")
