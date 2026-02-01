@@ -129,35 +129,68 @@ class TestUVMappingMLP:
 class TestLossFunctions:
     """Tests for loss functions."""
 
-    def test_isometry_loss(self):
-        """Test isometry loss computation."""
-        from unwrapping.uv_network import compute_isometry_loss
+    def test_jacobian_isometry_loss(self):
+        """Test Jacobian-based isometry loss computation."""
+        from unwrapping.uv_network import UVMappingMLP, compute_jacobian_isometry_loss
 
-        uv = torch.randn(100, 2)
-        coords = torch.rand(100, 2)
-        normals = torch.nn.functional.normalize(torch.randn(100, 3), dim=-1)
-        neighbor_offsets = torch.tensor([[1, 0], [0, 1]])
+        model = UVMappingMLP(num_frequencies=4, hidden_dim=32, num_layers=2)
+        coords = torch.rand(64, 2, requires_grad=True)
+        normals = torch.nn.functional.normalize(torch.randn(64, 3), dim=-1)
 
-        loss = compute_isometry_loss(uv, coords, normals, neighbor_offsets)
-
-        assert loss.ndim == 0  # Scalar
-        assert not torch.isnan(loss)
-        assert not torch.isinf(loss)
-        assert loss >= 0
-
-    def test_smoothness_loss(self):
-        """Test smoothness loss computation."""
-        from unwrapping.uv_network import compute_smoothness_loss
-
-        uv = torch.randn(100, 2)
-        coords = torch.rand(100, 2)
-
-        loss = compute_smoothness_loss(uv, coords)
+        uv = model(coords, normals)
+        loss = compute_jacobian_isometry_loss(uv, coords, normals)
 
         assert loss.ndim == 0  # Scalar
         assert not torch.isnan(loss)
         assert not torch.isinf(loss)
         assert loss >= 0
+
+    def test_jacobian_isometry_loss_gradient_flows(self):
+        """Test that gradients flow from isometry loss back to model params."""
+        from unwrapping.uv_network import UVMappingMLP, compute_jacobian_isometry_loss
+
+        model = UVMappingMLP(num_frequencies=4, hidden_dim=32, num_layers=2)
+        coords = torch.rand(32, 2, requires_grad=True)
+        normals = torch.nn.functional.normalize(torch.randn(32, 3), dim=-1)
+
+        uv = model(coords, normals)
+        loss = compute_jacobian_isometry_loss(uv, coords, normals)
+        loss.backward()
+
+        # Verify gradients reach model parameters
+        grads_exist = [
+            p.grad is not None and p.grad.abs().sum() > 0 for p in model.parameters()
+        ]
+        assert any(grads_exist), "No gradients reached model parameters"
+
+    def test_proxy_loss(self):
+        """Test proxy loss computation."""
+        from unwrapping.uv_network import compute_proxy_loss
+
+        uv = torch.randn(100, 2)
+        proxy = torch.rand(100, 2)
+
+        loss = compute_proxy_loss(uv, proxy)
+
+        assert loss.ndim == 0
+        assert not torch.isnan(loss)
+        assert loss >= 0
+
+        # Matching UVs should give zero loss
+        proxy2 = torch.rand(50, 2)
+        assert compute_proxy_loss(proxy2, proxy2).item() == 0.0
+
+    def test_normal_direction_loss(self):
+        """Test normal z-direction loss."""
+        from unwrapping.uv_network import compute_normal_direction_loss
+
+        # All normals pointing toward camera (positive z) -> zero loss
+        normals_forward = torch.tensor([[0.0, 0.0, 1.0], [0.1, 0.2, 0.5]])
+        assert compute_normal_direction_loss(normals_forward).item() == 0.0
+
+        # Normals pointing away (negative z) -> positive loss
+        normals_backward = torch.tensor([[0.0, 0.0, -1.0], [0.1, 0.2, -0.5]])
+        assert compute_normal_direction_loss(normals_backward).item() > 0
 
 
 class TestUVTrainer:
@@ -181,15 +214,26 @@ class TestUVTrainer:
         coords = torch.rand(100, 2)
         normals = torch.nn.functional.normalize(torch.randn(100, 3), dim=-1)
 
-        # Pretrain step
-        loss_dict = trainer.train_step(coords, normals, pretrain=True)
-        assert "total_loss" in loss_dict
-        assert "smoothness_loss" in loss_dict
+        proxy_uv = torch.rand(100, 2)
 
-        # Main training step
-        loss_dict = trainer.train_step(coords, normals, pretrain=False)
+        # Pretrain step (proxy loss only)
+        loss_dict = trainer.train_step(
+            coords, normals, proxy_uv=proxy_uv, pretrain=True
+        )
+        assert "total_loss" in loss_dict
+        assert "proxy_loss" in loss_dict
+
+        # Main training step (requires grad for Jacobian)
+        coords_grad = torch.rand(100, 2, requires_grad=True)
+        normals_grad = torch.nn.functional.normalize(torch.randn(100, 3), dim=-1)
+        proxy_grad = torch.rand(100, 2)
+        loss_dict = trainer.train_step(
+            coords_grad, normals_grad, proxy_uv=proxy_grad, pretrain=False
+        )
         assert "total_loss" in loss_dict
         assert "isometry_loss" in loss_dict
+        assert "proxy_loss" in loss_dict
+        assert "normal_z_loss" in loss_dict
 
     def test_predict(self):
         """Test prediction."""

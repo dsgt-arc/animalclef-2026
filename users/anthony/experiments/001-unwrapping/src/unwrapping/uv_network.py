@@ -137,6 +137,15 @@ def compute_jacobian_isometry_loss(
     of the inverse map f: (u,v) -> (x,y,z), derived from the Jacobian of
     g: (x,y) -> (u,v) and the surface normal N.
 
+    Under orthographic projection, the z-components of the tangent vectors
+    can be solved analytically from Nx and Ny, making the x/y terms of the
+    cross-product loss zero by construction. The effective loss reduces to:
+
+        L_iso = (cross_z - Nz)^2 = (1/det(J) - Nz)^2
+
+    This simplified form is numerically more stable while being mathematically
+    equivalent.
+
     Args:
         uv: UV coordinates of shape (N, 2), from a forward pass where
             coords has requires_grad=True.
@@ -155,65 +164,44 @@ def compute_jacobian_isometry_loss(
     du_dxy = du_dxy.clamp(-clip_threshold, clip_threshold)
     dv_dxy = dv_dxy.clamp(-clip_threshold, clip_threshold)
 
-    # 3. Invert 2x2 Jacobian J = [[du/dx, du/dy],[dv/dx, dv/dy]]
-    #    J^{-1} gives tangent-plane components of f_u, f_v:
-    #      f_u_xy = (1/det) * [ dv/dy, -dv/dx]
-    #      f_v_xy = (1/det) * [-du/dy,  du/dx]
+    # 3. Compute determinant of Jacobian J = [[du/dx, du/dy],[dv/dx, dv/dy]]
     det = du_dxy[:, 0] * dv_dxy[:, 1] - du_dxy[:, 1] * dv_dxy[:, 0]
-    det = torch.sign(det) * det.abs().clamp(min=1e-8)  # preserve sign, avoid /0
 
-    f_u_x = dv_dxy[:, 1] / det
-    f_u_y = -dv_dxy[:, 0] / det
-    f_v_x = -du_dxy[:, 1] / det
-    f_v_y = du_dxy[:, 0] / det
+    # 4. The z-component of the cross product f_u x f_v equals 1/det(J).
+    #    (The x,y components match Nx,Ny by construction of the analytic solve.)
+    #    Clamp det away from zero to avoid division instability.
+    det_safe = torch.sign(det) * det.abs().clamp(min=0.01)
+    cross_z = 1.0 / det_safe
 
-    # 4. Solve for z-components from N = f_u x f_v (cross-product constraint)
-    #    The cross product f_u x f_v should equal the normal N.
-    #    Given xy-components, the z-components satisfy a 2x2 linear system:
-    #      [[-f_v_y, f_u_y], [f_v_x, -f_u_x]] @ [f_u_z, f_v_z]^T = [Nx, Ny]
-    nx, ny, nz = normals[:, 0], normals[:, 1], normals[:, 2]
+    nz = normals[:, 2]
 
-    a11 = -f_v_y
-    a12 = f_u_y
-    a21 = f_v_x
-    a22 = -f_u_x
-    det2 = a11 * a22 - a12 * a21
-    det2 = torch.sign(det2) * det2.abs().clamp(min=1e-8)
-
-    f_u_z = (a22 * nx - a12 * ny) / det2
-    f_v_z = (-a21 * nx + a11 * ny) / det2
-
-    # 5. Construct full 3D tangent vectors and compute their cross product
-    # f_u = (f_u_x, f_u_y, f_u_z), f_v = (f_v_x, f_v_y, f_v_z)
-    cross_x = f_u_y * f_v_z - f_u_z * f_v_y
-    cross_y = f_u_z * f_v_x - f_u_x * f_v_z
-    cross_z = f_u_x * f_v_y - f_u_y * f_v_x
-
-    # 6. L_iso = ||f_u x f_v - N||^2
-    loss = ((cross_x - nx) ** 2 + (cross_y - ny) ** 2 + (cross_z - nz) ** 2).mean()
+    # 5. L_iso = (cross_z - Nz)^2, clamped to prevent outlier domination
+    per_pixel = (cross_z - nz) ** 2
+    loss = per_pixel.clamp(max=100.0).mean()
 
     return loss
 
 
 def compute_proxy_loss(
     uv: torch.Tensor,
-    coords: torch.Tensor,
+    proxy_uv: torch.Tensor,
 ) -> torch.Tensor:
-    """Proxy loss: encourage UV to approximate identity mapping.
+    """Proxy loss: encourage UV to match a reference UV mapping.
 
-    L_prox = ||g(x) - x||^2
+    L_prox = ||g(x) - u_proxy(x)||^2
 
-    Used as a warm-start during pretraining so the network begins near the
-    identity before isometry loss takes over.
+    When proxy_uv comes from LSCM (or Laplacian), this anchors the MLP to a
+    geometrically meaningful reference, analogous to how Jafarian et al. use
+    DensePose as a proxy.
 
     Args:
-        uv: UV coordinates of shape (N, 2).
-        coords: Pixel coordinates of shape (N, 2).
+        uv: Predicted UV coordinates of shape (N, 2).
+        proxy_uv: Reference UV coordinates of shape (N, 2).
 
     Returns:
         Scalar loss value.
     """
-    return ((uv - coords) ** 2).sum(dim=-1).mean()
+    return ((uv - proxy_uv) ** 2).sum(dim=-1).mean()
 
 
 def compute_normal_direction_loss(
@@ -289,17 +277,20 @@ class UVTrainer:
         self,
         coords: torch.Tensor,
         normals: torch.Tensor,
+        proxy_uv: torch.Tensor | None = None,
         pretrain: bool = False,
     ) -> dict[str, float]:
         """Perform one training step.
 
-        Pretrain phase uses only proxy loss (identity anchor).
+        Pretrain phase uses only proxy loss (LSCM/Laplacian anchor).
         Main phase uses L_iso + lambda_prox * L_prox + lambda_z * L_z.
 
         Args:
             coords: Pixel coordinates (N, 2), normalized to [0, 1].
                 Must have requires_grad=True for the main phase.
             normals: Surface normals (N, 3)
+            proxy_uv: Reference UV coordinates (N, 2) from LSCM/Laplacian.
+                Falls back to coords (identity) if not provided.
             pretrain: If True, only use proxy loss
 
         Returns:
@@ -312,7 +303,8 @@ class UVTrainer:
         uv = self.model(coords, normals)
 
         # Proxy loss (used in both phases)
-        proxy_loss = compute_proxy_loss(uv, coords)
+        proxy_target = proxy_uv if proxy_uv is not None else coords
+        proxy_loss = compute_proxy_loss(uv, proxy_target)
 
         if pretrain:
             total_loss = proxy_loss
@@ -331,6 +323,7 @@ class UVTrainer:
 
         # Backward pass
         total_loss.backward()
+        torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0)
         self.optimizer.step()
 
         if self.scheduler is not None:

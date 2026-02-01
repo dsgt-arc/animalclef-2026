@@ -25,6 +25,7 @@ def train_single_image(
     normals: np.ndarray,
     mask: np.ndarray,
     trainer: UVTrainer,
+    proxy_uv: np.ndarray | None = None,
     pretrain_epochs: int = 100,
     train_epochs: int = 300,
     batch_size: int = 0,
@@ -39,6 +40,8 @@ def train_single_image(
         normals: Surface normals (H, W, 3)
         mask: Binary mask of valid pixels (H, W)
         trainer: UVTrainer instance
+        proxy_uv: Reference UV coordinates (H, W, 2) from LSCM/Laplacian.
+            If None, falls back to normalized pixel coordinates (identity).
         pretrain_epochs: Number of pretraining epochs (smoothness only)
         train_epochs: Number of main training epochs
         batch_size: Pixels per batch (0 = all foreground pixels)
@@ -63,6 +66,13 @@ def train_single_image(
     all_normals_t = torch.from_numpy(all_normals).float().to(device)
     n_foreground = all_coords_t.shape[0]
 
+    # Prepare proxy UV targets
+    if proxy_uv is not None:
+        all_proxy = proxy_uv[valid_y, valid_x]  # (N_fg, 2)
+        all_proxy_t = torch.from_numpy(all_proxy).float().to(device)
+    else:
+        all_proxy_t = None
+
     use_subsampling = batch_size > 0 and batch_size < n_foreground
 
     total_epochs = pretrain_epochs + train_epochs
@@ -77,13 +87,17 @@ def train_single_image(
             # Indexing detaches; re-enable grad for Jacobian computation
             coords_t = all_coords_t[perm].detach().requires_grad_(True)
             normals_t = all_normals_t[perm]
+            proxy_t = all_proxy_t[perm] if all_proxy_t is not None else None
         else:
             coords_t = all_coords_t
             normals_t = all_normals_t
+            proxy_t = all_proxy_t
 
         # Training step
         is_pretrain = epoch < pretrain_epochs
-        loss_dict = trainer.train_step(coords_t, normals_t, pretrain=is_pretrain)
+        loss_dict = trainer.train_step(
+            coords_t, normals_t, proxy_uv=proxy_t, pretrain=is_pretrain
+        )
 
         losses.append(loss_dict["total_loss"])
 
@@ -216,6 +230,10 @@ def train(
     ckpt_path = Path(checkpoint_dir or config["artifacts"]["checkpoints"]).expanduser()
     tex_path = Path(texture_dir or config["unwrap"]["output_dir"]).expanduser()
     logs_path = Path(config["artifacts"]["logs"]).expanduser()
+    proxy_uv_path = Path(
+        config.get("uv_network", {}).get("proxy_uv_dir", "")
+        or config.get("lscm", {}).get("uv_dir", "")
+    ).expanduser()
 
     ckpt_path.mkdir(parents=True, exist_ok=True)
     if save_textures:
@@ -240,6 +258,7 @@ def train(
     print(f"Dataset root: {dataset_root}")
     print(f"Segmented root: {segmented_root}")
     print(f"Normals directory: {normals_path}")
+    print(f"Proxy UV directory: {proxy_uv_path}")
     print(f"Checkpoint directory: {ckpt_path}")
 
     # Load segmented dataset (background-removed images for mask + texture)
@@ -288,6 +307,12 @@ def train(
 
         normals = load_normals(normal_file)
 
+        # Load proxy UV map (LSCM) if available
+        proxy_uv = None
+        proxy_file = proxy_uv_path / f"{image_id}.npy"
+        if proxy_file.exists():
+            proxy_uv = np.load(proxy_file)
+
         # Initialize trainer for this image
         trainer = UVTrainer(
             num_frequencies=uv_config["fourier_L"],
@@ -305,6 +330,7 @@ def train(
             normals,
             mask,
             trainer,
+            proxy_uv=proxy_uv,
             pretrain_epochs=uv_config["pretrain_epochs"],
             train_epochs=uv_config["train_epochs"],
             batch_size=uv_config["batch_size"],
@@ -366,6 +392,11 @@ def train_single(
     ),
     pretrain_epochs: int = typer.Option(100, help="Pretraining epochs"),
     train_epochs: int = typer.Option(300, help="Training epochs"),
+    batch_size: int = typer.Option(4096, help="Pixels per batch (0 = all)"),
+    proxy_uv_path: Path | None = typer.Option(
+        None,
+        help="Path to proxy UV .npy file (LSCM/Laplacian)",
+    ),
 ):
     """Train UV mapping for a single image."""
     # Load image
@@ -374,6 +405,12 @@ def train_single(
 
     # Load normals
     normals = load_normals(normals_path)
+
+    # Load proxy UV map if provided
+    proxy_uv = None
+    if proxy_uv_path is not None and proxy_uv_path.exists():
+        proxy_uv = np.load(proxy_uv_path)
+        print(f"Using proxy UV from {proxy_uv_path}")
 
     # Initialize trainer
     trainer = UVTrainer()
@@ -385,8 +422,10 @@ def train_single(
         normals,
         mask,
         trainer,
+        proxy_uv=proxy_uv,
         pretrain_epochs=pretrain_epochs,
         train_epochs=train_epochs,
+        batch_size=batch_size,
         verbose=True,
     )
 
