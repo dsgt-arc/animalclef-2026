@@ -125,6 +125,74 @@ class UVMappingMLP(nn.Module):
         return uv
 
 
+class SirenLayer(nn.Module):
+    """Single SIREN layer: Linear + sin activation with proper init."""
+
+    def __init__(
+        self,
+        in_features: int,
+        out_features: int,
+        is_first: bool = False,
+        omega_0: float = 30.0,
+    ):
+        super().__init__()
+        self.omega_0 = omega_0
+        self.linear = nn.Linear(in_features, out_features)
+
+        # SIREN weight initialization (Sitzmann et al. 2020)
+        with torch.no_grad():
+            if is_first:
+                self.linear.weight.uniform_(-1 / in_features, 1 / in_features)
+            else:
+                bound = math.sqrt(6 / in_features) / omega_0
+                self.linear.weight.uniform_(-bound, bound)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return torch.sin(self.omega_0 * self.linear(x))
+
+
+class UVMappingSIREN(nn.Module):
+    """SIREN network for UV mapping.
+
+    Uses sinusoidal activations throughout, giving analytically smooth
+    derivatives -- ideal for Jacobian-based isometry loss. No separate
+    Fourier encoding needed since SIREN implicitly learns frequencies.
+
+    Input: (x, y, nx, ny, nz) -> 5 dimensions
+    Output: (u, v) -> 2 dimensions
+    """
+
+    def __init__(
+        self,
+        hidden_dim: int = 256,
+        num_layers: int = 6,
+        omega_0: float = 30.0,
+    ):
+        super().__init__()
+        input_dim = 5
+
+        layers = []
+        for i in range(num_layers):
+            in_features = input_dim if i == 0 else hidden_dim
+            layers.append(
+                SirenLayer(in_features, hidden_dim, is_first=(i == 0), omega_0=omega_0)
+            )
+
+        self.layers = nn.ModuleList(layers)
+
+        # Linear output (no activation)
+        self.output_layer = nn.Linear(hidden_dim, 2)
+        with torch.no_grad():
+            bound = math.sqrt(6 / hidden_dim) / omega_0
+            self.output_layer.weight.uniform_(-bound, bound)
+
+    def forward(self, coords: torch.Tensor, normals: torch.Tensor) -> torch.Tensor:
+        x = torch.cat([coords, normals], dim=-1)
+        for layer in self.layers:
+            x = layer(x)
+        return self.output_layer(x)
+
+
 def compute_jacobian_isometry_loss(
     uv: torch.Tensor,
     coords: torch.Tensor,
@@ -176,7 +244,7 @@ def compute_jacobian_isometry_loss(
     dot = du_dxy[:, 0] * du_dxy[:, 1] + dv_dxy[:, 0] * dv_dxy[:, 1]  # col1·col2
     conformal_loss = ((col1_sq - col2_sq) ** 2 + 4.0 * dot**2).mean()
 
-    return normal_loss + 0.1 * conformal_loss
+    return normal_loss, conformal_loss
 
 
 def compute_proxy_loss(
@@ -231,18 +299,22 @@ class UVTrainer:
         clip_threshold: float = 10.0,
         lambda_prox: float = 0.2,
         lambda_z: float = 0.01,
+        lambda_conformal: float = 0.1,
+        architecture: str = "fourier",
         device: str | None = None,
     ):
         """Initialize trainer.
 
         Args:
-            num_frequencies: Fourier encoding frequencies
+            num_frequencies: Fourier encoding frequencies (fourier arch only)
             hidden_dim: MLP hidden dimension
             num_layers: Number of MLP layers
             learning_rate: Initial learning rate
             clip_threshold: Gradient clipping threshold
-            lambda_prox: Weight for proxy (identity) loss
+            lambda_prox: Weight for proxy loss
             lambda_z: Weight for normal direction loss
+            lambda_conformal: Weight for conformal regularization
+            architecture: "fourier" (ReLU+Fourier) or "siren"
             device: Device for training
         """
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -250,12 +322,19 @@ class UVTrainer:
         self.clip_threshold = clip_threshold
         self.lambda_prox = lambda_prox
         self.lambda_z = lambda_z
+        self.lambda_conformal = lambda_conformal
 
-        self.model = UVMappingMLP(
-            num_frequencies=num_frequencies,
-            hidden_dim=hidden_dim,
-            num_layers=num_layers,
-        ).to(self.device)
+        if architecture == "siren":
+            self.model = UVMappingSIREN(
+                hidden_dim=hidden_dim,
+                num_layers=num_layers,
+            ).to(self.device)
+        else:
+            self.model = UVMappingMLP(
+                num_frequencies=num_frequencies,
+                hidden_dim=hidden_dim,
+                num_layers=num_layers,
+            ).to(self.device)
 
         self.optimizer = torch.optim.Adam(self.model.parameters(), lr=learning_rate)
         self.scheduler = None
@@ -306,16 +385,21 @@ class UVTrainer:
         if pretrain:
             total_loss = proxy_loss
             iso_loss_val = 0.0
+            conf_loss_val = 0.0
             nz_loss_val = 0.0
         else:
-            iso_loss = compute_jacobian_isometry_loss(
+            normal_loss, conformal_loss = compute_jacobian_isometry_loss(
                 uv, coords, normals, self.clip_threshold
             )
             nz_loss = compute_normal_direction_loss(normals)
             total_loss = (
-                iso_loss + self.lambda_prox * proxy_loss + self.lambda_z * nz_loss
+                normal_loss
+                + self.lambda_conformal * conformal_loss
+                + self.lambda_prox * proxy_loss
+                + self.lambda_z * nz_loss
             )
-            iso_loss_val = iso_loss.item()
+            iso_loss_val = normal_loss.item()
+            conf_loss_val = conformal_loss.item()
             nz_loss_val = nz_loss.item()
 
         # Backward pass
@@ -329,6 +413,7 @@ class UVTrainer:
         return {
             "total_loss": total_loss.item(),
             "isometry_loss": iso_loss_val,
+            "conformal_loss": conf_loss_val,
             "proxy_loss": proxy_loss.item(),
             "normal_z_loss": nz_loss_val,
         }

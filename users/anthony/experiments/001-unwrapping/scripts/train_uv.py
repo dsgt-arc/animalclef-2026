@@ -106,6 +106,7 @@ def train_single_image(
             parts = [f"loss={loss_dict['total_loss']:.4f}"]
             if not is_pretrain:
                 parts.append(f"iso={loss_dict['isometry_loss']:.4f}")
+                parts.append(f"conf={loss_dict['conformal_loss']:.4f}")
             parts.append(f"proxy={loss_dict['proxy_loss']:.4f}")
             print(f"Epoch {epoch + 1}/{total_epochs} ({phase}): {' '.join(parts)}")
 
@@ -123,6 +124,11 @@ def train_single_image(
             writer.add_scalar(
                 f"loss/isometry/image_{image_idx}",
                 loss_dict["isometry_loss"],
+                global_step,
+            )
+            writer.add_scalar(
+                f"loss/conformal/image_{image_idx}",
+                loss_dict["conformal_loss"],
                 global_step,
             )
             writer.add_scalar(
@@ -324,6 +330,8 @@ def train(
             clip_threshold=uv_config["clip_threshold"],
             lambda_prox=uv_config.get("lambda_prox", 0.2),
             lambda_z=uv_config.get("lambda_z", 0.01),
+            lambda_conformal=uv_config.get("lambda_conformal", 0.1),
+            architecture=uv_config.get("architecture", "fourier"),
         )
 
         # Train
@@ -403,6 +411,12 @@ def train_single(
         None,
         help="TensorBoard log directory (default: alongside output)",
     ),
+    architecture: str = typer.Option(
+        "fourier",
+        help="Network architecture: 'fourier' or 'siren'",
+    ),
+    lambda_prox: float = typer.Option(0.2, help="Proxy loss weight"),
+    lambda_conformal: float = typer.Option(0.1, help="Conformal regularization weight"),
 ):
     """Train UV mapping for a single image."""
     # Load image
@@ -427,7 +441,14 @@ def train_single(
     print(f"TensorBoard logs: {log_dir}")
 
     # Initialize trainer
-    trainer = UVTrainer()
+    print(
+        f"Architecture: {architecture}, lambda_prox={lambda_prox}, lambda_conformal={lambda_conformal}"
+    )
+    trainer = UVTrainer(
+        architecture=architecture,
+        lambda_prox=lambda_prox,
+        lambda_conformal=lambda_conformal,
+    )
 
     # Train
     print(f"Training for {pretrain_epochs + train_epochs} epochs...")

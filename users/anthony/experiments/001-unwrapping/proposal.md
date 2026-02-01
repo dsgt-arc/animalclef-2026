@@ -138,6 +138,44 @@ count is 2,080, matching the dataset.
 - Run DISK+LightGlue evaluation on both methods
 - Decide whether to also run the MLP method end-to-end
 
+### 2026-01-31: MLP isometry loss stabilized, architecture sweep
+
+**Problem:** The Jacobian-based isometry loss from Jafarian et al. was diverging
+to NaN/inf due to numerical instability in the double matrix inversion (Jacobian
+inverse → z-component solve → cross product).
+
+**Fixes applied:**
+
+1. Simplified isometry loss to `(1/det(J) - Nz)^2` -- mathematically equivalent
+   to the full cross-product formulation under orthographic projection, but avoids
+   the unstable z-component solve.
+2. Added conformal regularization `(σ1² - σ2²)² + 4(col1·col2)²` to prevent
+   Jacobian shearing (UV collapse into narrow strips).
+3. Replaced identity proxy with LSCM UV maps as the proxy target, analogous to
+   DensePose in the original paper.
+4. Added gradient norm clipping (max_norm=1.0) and per-pixel loss clamping.
+
+**Architecture sweep** on sample `aadqxb` (100 pretrain + 300 train, batch=4096):
+
+| Config | Architecture | λ_prox | λ_conf | Epochs | Final Loss |
+|--------|-------------|--------|--------|--------|------------|
+| A-long | Fourier+ReLU | 0.2 | 0.1 | 800 | 7.67 |
+| B-highprox | Fourier+ReLU | 0.5 | 0.1 | 400 | 9.87 |
+| C-highconf | Fourier+ReLU | 0.2 | 0.5 | 400 | 12.42 |
+| **D-siren** | **SIREN** | **0.2** | **0.1** | **400** | **2.33** |
+
+**SIREN wins clearly** -- 3x lower loss than the best Fourier config, converges
+faster, and the proxy loss stays low (0.21) meaning it stays close to LSCM while
+refining with isometry. SIREN's sinusoidal activations give analytically smooth
+derivatives, which is ideal for Jacobian-based losses.
+
+**Next steps:**
+- Run SIREN on all 5 sample images to verify consistency
+- Consider FNO (Fourier Neural Operator) as an amortized alternative to per-image
+  MLP training -- a single FNO could learn the UV mapping across images
+- Run full SIREN pipeline on SealID and evaluate re-ID performance
+- Compare SIREN vs LSCM vs Laplacian on DISK+LightGlue matching
+
 ## References
 
 - Paper: "Unsupervised Pelage Pattern Unwrapping for Animal Re-identification" (Algasov et al. 2025)

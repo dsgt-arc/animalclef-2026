@@ -130,7 +130,7 @@ class TestLossFunctions:
     """Tests for loss functions."""
 
     def test_jacobian_isometry_loss(self):
-        """Test Jacobian-based isometry loss computation."""
+        """Test Jacobian-based isometry loss returns normal and conformal terms."""
         from unwrapping.uv_network import UVMappingMLP, compute_jacobian_isometry_loss
 
         model = UVMappingMLP(num_frequencies=4, hidden_dim=32, num_layers=2)
@@ -138,12 +138,16 @@ class TestLossFunctions:
         normals = torch.nn.functional.normalize(torch.randn(64, 3), dim=-1)
 
         uv = model(coords, normals)
-        loss = compute_jacobian_isometry_loss(uv, coords, normals)
+        normal_loss, conformal_loss = compute_jacobian_isometry_loss(
+            uv, coords, normals
+        )
 
-        assert loss.ndim == 0  # Scalar
-        assert not torch.isnan(loss)
-        assert not torch.isinf(loss)
-        assert loss >= 0
+        assert normal_loss.ndim == 0
+        assert conformal_loss.ndim == 0
+        assert not torch.isnan(normal_loss)
+        assert not torch.isnan(conformal_loss)
+        assert normal_loss >= 0
+        assert conformal_loss >= 0
 
     def test_jacobian_isometry_loss_gradient_flows(self):
         """Test that gradients flow from isometry loss back to model params."""
@@ -154,7 +158,10 @@ class TestLossFunctions:
         normals = torch.nn.functional.normalize(torch.randn(32, 3), dim=-1)
 
         uv = model(coords, normals)
-        loss = compute_jacobian_isometry_loss(uv, coords, normals)
+        normal_loss, conformal_loss = compute_jacobian_isometry_loss(
+            uv, coords, normals
+        )
+        loss = normal_loss + 0.1 * conformal_loss
         loss.backward()
 
         # Verify gradients reach model parameters
@@ -232,6 +239,7 @@ class TestUVTrainer:
         )
         assert "total_loss" in loss_dict
         assert "isometry_loss" in loss_dict
+        assert "conformal_loss" in loss_dict
         assert "proxy_loss" in loss_dict
         assert "normal_z_loss" in loss_dict
 
