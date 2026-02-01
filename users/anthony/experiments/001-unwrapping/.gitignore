@@ -31,8 +31,10 @@ uv.lock
 !docs/*.png
 
 # Allow sample images and textures
-!artifacts/samples/*.jpg
+!artifacts/samples/*.png
+!artifacts/samples-normals/*.png
 !artifacts/samples-laplacian/*.png
+!artifacts/samples-lscm/*.png
 !artifacts/samples-mlp/*.png
 
 # Keep directories but ignore contents

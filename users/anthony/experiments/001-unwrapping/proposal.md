@@ -113,6 +113,31 @@ This experiment reproduces the pipeline from "Unsupervised Pelage Pattern Unwrap
 - Compare MLP-unwrapped textures to Laplacian baseline side-by-side
 - Evaluate re-ID (DISK+LightGlue) on both unwrapping methods
 
+### 2026-01-31: UV unwrapping jobs complete
+
+All three preprocessing pipelines have finished for the full SealID dataset
+(2,080 full images):
+
+| Pipeline | Output Dir | Files | Status |
+|----------|-----------|-------|--------|
+| Normals (Metric3Dv2) | `normals/` | 2,080 `.npy` + 2,080 `_vis.png` | Done |
+| Laplacian UV | `textures-laplacian/` | 2,080 `.png` | Done |
+| LSCM UV (libigl) | `textures-lscm/` | 2,080 `.png` | Done |
+
+**Note:** The Laplacian output directory contains 2,081 files because one of the
+early runs wrote a `summary.json` alongside the textures. The actual texture
+count is 2,080, matching the dataset.
+
+**SLURM jobs (final successful runs):**
+- LSCM: job 3654771 (10-task array), ~17 min walltime, ~150-183 images/task
+- Laplacian: job 3654770 (10-task array), ~0.5-25 min walltime (variable due to
+  skip-existing logic from prior partial runs)
+
+**Next steps:**
+- Compare LSCM vs Laplacian unwrapped textures qualitatively
+- Run DISK+LightGlue evaluation on both methods
+- Decide whether to also run the MLP method end-to-end
+
 ## References
 
 - Paper: "Unsupervised Pelage Pattern Unwrapping for Animal Re-identification" (Algasov et al. 2025)
