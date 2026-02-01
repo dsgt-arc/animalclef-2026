@@ -176,6 +176,50 @@ derivatives, which is ideal for Jacobian-based losses.
 - Run full SIREN pipeline on SealID and evaluate re-ID performance
 - Compare SIREN vs LSCM vs Laplacian on DISK+LightGlue matching
 
+### 2026-02-01: MLP abandoned — LSCM is strictly better
+
+**Experiment:** Ran 4 hyperparameter configurations on sample `aadqxb` to
+strengthen the proxy loss and reduce competing objectives:
+
+| # | Config | Final Loss | Proxy Loss |
+|---|--------|-----------|------------|
+| 1 | fourier, prox=0.2, conf=0.1 (baseline) | 8.62 | 0.47 |
+| 2 | siren, prox=1.0, conf=0.0 | 2.01 | 0.28 |
+| 3 | siren, prox=1.0, conf=0.0, sigma=3.0 | 1.73 | 0.37 |
+| 4 | siren, prox=5.0, conf=0.0 | 2.56 | 0.17 |
+
+Removing conformal loss and increasing proxy weight improved results (total loss
+8.6 → 1.7), but all MLP textures remain visually inferior to LSCM.
+
+**Root cause:** The MLP is trying to learn something LSCM already solves
+optimally in one shot. LSCM minimizes conformal distortion via a sparse linear
+system with a global optimum guarantee. The MLP approximates this through SGD on
+a non-convex loss landscape and can only converge to local minima.
+
+Specific failure modes observed:
+
+1. **Pretraining trap**: Proxy loss hits 0.0 after 100 pretrain epochs (perfect
+   LSCM memorization), then isometry loss activates and spikes to ~3.3, forcing
+   the network to unlearn its initialization. It never recovers.
+2. **Conformal distortion explosion**: Even with lambda_conformal=0.0, raw
+   conformal values reach 1700–2500, indicating extreme Jacobian shearing that
+   LSCM avoids by construction.
+3. **Competing objectives**: Isometry wants det(J) ≈ Nz (from imperfect
+   Metric3D normals), proxy wants g(x) ≈ LSCM(x). These conflict at boundary
+   pixels where normals are unreliable.
+4. **No value-add over proxy**: The proxy target *is* LSCM. The best the network
+   can do is replicate LSCM exactly. The Jafarian/Algasov papers use an MLP
+   because their proxy (DensePose) is coarse part-level UV — the network refines
+   it. With dense, high-quality LSCM, there's nothing to refine.
+
+**Decision:** Abandon the MLP UV mapping approach. Use LSCM textures directly
+for the re-ID evaluation pipeline. The MLP code remains in the repo for
+reference but will not be run on the full dataset.
+
+**Next steps:**
+- Evaluate LSCM vs Laplacian unwrapped textures with DISK+LightGlue re-ID
+- Focus iteration time on the matching/evaluation pipeline rather than UV quality
+
 ## References
 
 - Paper: "Unsupervised Pelage Pattern Unwrapping for Animal Re-identification" (Algasov et al. 2025)
