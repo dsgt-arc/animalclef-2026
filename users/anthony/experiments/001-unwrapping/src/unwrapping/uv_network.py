@@ -133,18 +133,16 @@ def compute_jacobian_isometry_loss(
 ) -> torch.Tensor:
     """Jacobian-based isometry loss from Jafarian et al. (CVPR 2023).
 
-    Computes L_iso = ||f_u x f_v - N||^2 where f_u, f_v are tangent vectors
-    of the inverse map f: (u,v) -> (x,y,z), derived from the Jacobian of
-    g: (x,y) -> (u,v) and the surface normal N.
+    Combines two terms derived from the Jacobian of g: (x,y) -> (u,v):
 
-    Under orthographic projection, the z-components of the tangent vectors
-    can be solved analytically from Nx and Ny, making the x/y terms of the
-    cross-product loss zero by construction. The effective loss reduces to:
+    1. **Normal constraint** (from cross-product): (1/det(J) - Nz)^2
+       Under orthographic projection, the z-component of f_u x f_v = 1/det(J),
+       which should equal the surface normal's z-component.
 
-        L_iso = (cross_z - Nz)^2 = (1/det(J) - Nz)^2
-
-    This simplified form is numerically more stable while being mathematically
-    equivalent.
+    2. **Conformal regularization**: (sigma1 - sigma2)^2
+       Encourages the singular values of J to be equal, preventing shearing.
+       Computed efficiently as (||col1||^2 - ||col2||^2)^2 + 4*(col1·col2)^2,
+       which equals (sigma1^2 - sigma2^2)^2.
 
     Args:
         uv: UV coordinates of shape (N, 2), from a forward pass where
@@ -164,22 +162,21 @@ def compute_jacobian_isometry_loss(
     du_dxy = du_dxy.clamp(-clip_threshold, clip_threshold)
     dv_dxy = dv_dxy.clamp(-clip_threshold, clip_threshold)
 
-    # 3. Compute determinant of Jacobian J = [[du/dx, du/dy],[dv/dx, dv/dy]]
+    # 3. Normal constraint: (1/det(J) - Nz)^2
     det = du_dxy[:, 0] * dv_dxy[:, 1] - du_dxy[:, 1] * dv_dxy[:, 0]
-
-    # 4. The z-component of the cross product f_u x f_v equals 1/det(J).
-    #    (The x,y components match Nx,Ny by construction of the analytic solve.)
-    #    Clamp det away from zero to avoid division instability.
     det_safe = torch.sign(det) * det.abs().clamp(min=0.01)
     cross_z = 1.0 / det_safe
-
     nz = normals[:, 2]
+    normal_loss = ((cross_z - nz) ** 2).clamp(max=100.0).mean()
 
-    # 5. L_iso = (cross_z - Nz)^2, clamped to prevent outlier domination
-    per_pixel = (cross_z - nz) ** 2
-    loss = per_pixel.clamp(max=100.0).mean()
+    # 4. Conformal regularization: penalize singular value asymmetry of J
+    #    J columns: col1 = (du/dx, dv/dx), col2 = (du/dy, dv/dy)
+    col1_sq = du_dxy[:, 0] ** 2 + dv_dxy[:, 0] ** 2  # ||col1||^2
+    col2_sq = du_dxy[:, 1] ** 2 + dv_dxy[:, 1] ** 2  # ||col2||^2
+    dot = du_dxy[:, 0] * du_dxy[:, 1] + dv_dxy[:, 0] * dv_dxy[:, 1]  # col1·col2
+    conformal_loss = ((col1_sq - col2_sq) ** 2 + 4.0 * dot**2).mean()
 
-    return loss
+    return normal_loss + 0.1 * conformal_loss
 
 
 def compute_proxy_loss(

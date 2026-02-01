@@ -101,11 +101,13 @@ def train_single_image(
 
         losses.append(loss_dict["total_loss"])
 
-        if verbose and (epoch + 1) % 50 == 0:
+        if verbose and (epoch + 1) % 25 == 0:
             phase = "pretrain" if is_pretrain else "train"
-            print(
-                f"Epoch {epoch + 1}/{total_epochs} ({phase}): loss={loss_dict['total_loss']:.4f}"
-            )
+            parts = [f"loss={loss_dict['total_loss']:.4f}"]
+            if not is_pretrain:
+                parts.append(f"iso={loss_dict['isometry_loss']:.4f}")
+            parts.append(f"proxy={loss_dict['proxy_loss']:.4f}")
+            print(f"Epoch {epoch + 1}/{total_epochs} ({phase}): {' '.join(parts)}")
 
         # TensorBoard logging every 10 epochs
         if writer is not None and (epoch + 1) % 10 == 0:
@@ -397,6 +399,10 @@ def train_single(
         None,
         help="Path to proxy UV .npy file (LSCM/Laplacian)",
     ),
+    tb_dir: Path | None = typer.Option(
+        None,
+        help="TensorBoard log directory (default: alongside output)",
+    ),
 ):
     """Train UV mapping for a single image."""
     # Load image
@@ -411,6 +417,14 @@ def train_single(
     if proxy_uv_path is not None and proxy_uv_path.exists():
         proxy_uv = np.load(proxy_uv_path)
         print(f"Using proxy UV from {proxy_uv_path}")
+
+    # Setup TensorBoard
+    from torch.utils.tensorboard import SummaryWriter
+
+    log_dir = tb_dir or (output_path.parent / "tensorboard")
+    log_dir.mkdir(parents=True, exist_ok=True)
+    writer = SummaryWriter(log_dir=str(log_dir))
+    print(f"TensorBoard logs: {log_dir}")
 
     # Initialize trainer
     trainer = UVTrainer()
@@ -427,7 +441,10 @@ def train_single(
         train_epochs=train_epochs,
         batch_size=batch_size,
         verbose=True,
+        writer=writer,
     )
+
+    writer.close()
 
     # Save checkpoint
     if checkpoint_path:

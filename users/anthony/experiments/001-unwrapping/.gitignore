@@ -36,6 +36,7 @@ uv.lock
 !artifacts/samples-laplacian/*.png
 !artifacts/samples-lscm/*.png
 !artifacts/samples-mlp/*.png
+!artifacts/samples-mlp-iter/*.png
 
 # Keep directories but ignore contents
 !logs/.gitkeep
