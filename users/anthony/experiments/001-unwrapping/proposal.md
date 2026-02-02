@@ -29,9 +29,17 @@ This experiment reproduces the pipeline from "Unsupervised Pelage Pattern Unwrap
 | mAP | 12.7% | 15.4% | +2.7 |
 | Top-1 | - | - | +5.4% |
 
+## Actual Results
+
+| Metric | Baseline (Segmented) | LSCM | Laplacian |
+|--------|---------------------|------|-----------|
+| mAP | 13.24% | 13.39% (+0.16%) | 7.26% (-5.98%) |
+| Top-1 | 57.09% | 52.55% (-4.55%) | 26.12% (-30.97%) |
+| Top-5 | 62.55% | 60.55% (-2.00%) | 33.82% (-28.73%) |
+
 ## Success Criteria
 
-- Reproduce approximately +2.7 mAP improvement on SealID test split
+- ~~Reproduce approximately +2.7 mAP improvement on SealID test split~~ Not achieved with DISK+LightGlue; LSCM is mAP-neutral (+0.16%)
 - Validate qualitatively that unwrapped textures show aligned pattern features
 
 ## Resources
@@ -219,6 +227,52 @@ reference but will not be run on the full dataset.
 **Next steps:**
 - Evaluate LSCM vs Laplacian unwrapped textures with DISK+LightGlue re-ID
 - Focus iteration time on the matching/evaluation pipeline rather than UV quality
+
+### 2026-02-01: DISK+LightGlue evaluation results
+
+Ran re-ID evaluation on all three conditions using DISK (512 keypoints, forced)
++ LightGlue matching. Baseline uses SealIDSegmented images at 512×512 for fair
+comparison with 512×512 unwrapped textures.
+
+| Condition | mAP | Top-1 | Top-5 |
+|-----------|-----|-------|-------|
+| Baseline (Segmented) | 13.24% | 57.09% | 62.55% |
+| LSCM | 13.39% | 52.55% | 60.55% |
+| Laplacian | 7.26% | 26.12% | 33.82% |
+
+**Baseline vs LSCM:** mAP +0.16%, Top-1 -4.55%. LSCM essentially matches
+baseline on mAP — the unwrapping preserves enough texture information for
+keypoint matching. The Top-1 drop suggests LSCM slightly hurts the strongest
+matches while maintaining average precision across the full ranking.
+
+**Baseline vs Laplacian:** mAP -5.98%, Top-1 -30.97%. Laplacian smoothing
+destroyed fine fur patterns that DISK relies on for keypoint detection,
+resulting in significantly degraded performance across all metrics.
+
+**Comparison to paper targets:** Baseline mAP (13.24%) matches the expected
+~12.7%. The paper reports +2.7 mAP improvement using MLP-based unwrapping with
+DensePose as proxy — we see only +0.16% with LSCM. This is consistent with the
+analysis in the MLP abandonment entry: DISK+LightGlue is already viewpoint-
+invariant by design, so normalizing pose through unwrapping provides minimal
+benefit for this particular matcher.
+
+**Infrastructure notes:**
+
+- Evaluation parallelized into 3 independent SLURM jobs (one per condition) +
+  a merge job with `afterok` dependency
+- Feature extraction: ~10 min per condition (1650 query + 4207 gallery images)
+- LightGlue matching: ~30 min per condition (bottleneck)
+- GPU memory: 411 MB peak for extraction, 1338 MB peak for matching (V100)
+- Total wall time: ~45 min per condition vs ~2h sequential
+
+**Conclusions:**
+
+1. LSCM unwrapping is information-preserving: it neither helps nor hurts mAP
+   with local feature matching
+2. Laplacian unwrapping is destructive: avoid for re-ID tasks
+3. The unwrapping hypothesis requires a matcher that struggles with viewpoint
+   variation (e.g., global descriptors) to show improvement — DISK+LightGlue
+   already handles this well
 
 ## References
 
