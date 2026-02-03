@@ -41,6 +41,11 @@ echo "Venv: $UV_PROJECT_ENVIRONMENT"
 echo "Run Fauna tests: $RUN_FAUNA_TESTS"
 echo ""
 
+# Load CUDA 12.6 to match PyTorch's CUDA version (12.8)
+# System default is 13.0 which causes mismatch
+module load cuda/12.6.1
+echo "CUDA: $(nvcc --version | grep release)"
+
 # Install dependencies
 echo "Installing dependencies..."
 uv sync

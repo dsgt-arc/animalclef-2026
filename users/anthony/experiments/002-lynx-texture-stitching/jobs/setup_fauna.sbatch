@@ -39,6 +39,10 @@ echo "Checkpoint dir: $CHECKPOINT_DIR"
 echo "Venv: $UV_PROJECT_ENVIRONMENT"
 echo ""
 
+# Load CUDA 12.6 to match PyTorch's CUDA version
+module load cuda/12.6.1
+echo "CUDA: $(nvcc --version | grep release)"
+
 # ============================================
 # 1. Download Fauna checkpoint if needed
 # ============================================
