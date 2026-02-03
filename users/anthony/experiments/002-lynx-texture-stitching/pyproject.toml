@@ -21,6 +21,7 @@ dependencies = [
     "pytest",
     "accelerate",
     "einops",
+    "imageio",  # Required by Fauna
 ]
 
 # Note: nvdiffrast must be installed separately from source:

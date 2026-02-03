@@ -17,7 +17,7 @@ DATA_ROOT = Path.home() / "scratch" / "animalclef-2026" / "data" / "czechlynx"
 TEST_SUBSET = Path(__file__).parent.parent / "data" / "test_subset.csv"
 
 
-@pytest.fixture
+@pytest.fixture(scope="class")
 def fauna_path():
     """Ensure Fauna is on Python path."""
     if str(FAUNA_ROOT) not in sys.path:
