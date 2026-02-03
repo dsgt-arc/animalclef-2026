@@ -28,7 +28,7 @@ echo ""
 # Paths
 FAUNA_ROOT="${REPO_ROOT}/vendor/3DAnimals"
 CHECKPOINT_DIR="${FAUNA_ROOT}/results/fauna"
-CHECKPOINT_FILE="${CHECKPOINT_DIR}/pretrained_fauna/checkpoint.pth"
+CHECKPOINT_FILE="${CHECKPOINT_DIR}/pretrained_fauna/pretrained_fauna.pth"
 
 # Install venv to TMPDIR for fast I/O
 export UV_PROJECT_ENVIRONMENT="${TMPDIR}/.venv"

@@ -55,7 +55,7 @@ if [ "$RUN_FAUNA_TESTS" = true ]; then
     uv run python -c "import nvdiffrast.torch as dr; dr.RasterizeCudaContext(); print('nvdiffrast OK')"
 
     # Check checkpoint
-    CHECKPOINT="${REPO_ROOT}/vendor/3DAnimals/results/fauna/pretrained_fauna/checkpoint.pth"
+    CHECKPOINT="${REPO_ROOT}/vendor/3DAnimals/results/fauna/pretrained_fauna/pretrained_fauna.pth"
     if [ ! -f "$CHECKPOINT" ]; then
         echo ""
         echo "WARNING: Fauna checkpoint not found at $CHECKPOINT"

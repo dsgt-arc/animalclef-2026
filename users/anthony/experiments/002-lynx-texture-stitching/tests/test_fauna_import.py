@@ -11,7 +11,7 @@ import torch
 REPO_ROOT = Path(__file__).parents[5]
 FAUNA_ROOT = REPO_ROOT / "vendor" / "3DAnimals"
 CHECKPOINT_PATH = (
-    FAUNA_ROOT / "results" / "fauna" / "pretrained_fauna" / "checkpoint.pth"
+    FAUNA_ROOT / "results" / "fauna" / "pretrained_fauna" / "pretrained_fauna.pth"
 )
 DATA_ROOT = Path.home() / "scratch" / "animalclef-2026" / "data" / "czechlynx"
 TEST_SUBSET = Path(__file__).parent.parent / "data" / "test_subset.csv"
