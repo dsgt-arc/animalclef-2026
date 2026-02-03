@@ -56,6 +56,22 @@ To use with wildlife-datasets, rename `unique_name` → `identity`.
 sbatch jobs/download_czechlynx.sbatch
 ```
 
+### Test Subset
+
+`data/test_subset.csv` contains 150 images (50 per individual) for pipeline testing:
+
+| Individual | Images | Encounters | Locations | Notes |
+|------------|--------|------------|-----------|-------|
+| lynx_041 | 50 | 50 | 12 | 2 sources, color + IR |
+| lynx_260 | 50 | 50 | 7 | High view diversity |
+| lynx_278 | 50 | 50 | 8 | Most images overall |
+
+Challenges in test set:
+- Color vs infrared (night vision) images
+- Diverse poses: frontal, side, walking, standing
+- Varied lighting: day, night, snow
+- Partial body views
+
 ## Setup
 
 ```bash
