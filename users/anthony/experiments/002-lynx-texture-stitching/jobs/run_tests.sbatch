@@ -4,7 +4,7 @@
 #SBATCH -N1 -n1 --cpus-per-task=4 --mem-per-cpu=4G
 #SBATCH --gres=gpu:rtx_6000:1
 #SBATCH -q embers
-#SBATCH -t60
+#SBATCH -t120
 #SBATCH --output=logs/tests-%j.out
 
 # Usage: sbatch jobs/run_tests.sbatch
@@ -54,7 +54,9 @@ uv sync
 if [ "$RUN_FAUNA_TESTS" = true ]; then
     echo ""
     echo "Installing nvdiffrast for Fauna tests..."
+    # Install CUDA extensions (nvdiffrast and pytorch3d)
     uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" --no-build-isolation git+https://github.com/NVlabs/nvdiffrast
+    uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" --no-build-isolation git+https://github.com/facebookresearch/pytorch3d.git
 
     # Verify nvdiffrast
     uv run python -c "import nvdiffrast.torch as dr; dr.RasterizeCudaContext(); print('nvdiffrast OK')"

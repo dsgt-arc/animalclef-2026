@@ -91,9 +91,12 @@ echo "=== Step 2: Install Dependencies ==="
 # Sync base dependencies
 uv sync
 
-# Install nvdiffrast from source (requires CUDA)
+# Install CUDA extensions (nvdiffrast and pytorch3d)
 echo "Installing nvdiffrast..."
 uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" --no-build-isolation git+https://github.com/NVlabs/nvdiffrast
+
+echo "Installing pytorch3d..."
+uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" --no-build-isolation git+https://github.com/facebookresearch/pytorch3d.git
 
 # Verify nvdiffrast
 echo ""
