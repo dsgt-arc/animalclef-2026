@@ -89,7 +89,7 @@ uv sync
 
 # Install nvdiffrast from source (requires CUDA)
 echo "Installing nvdiffrast..."
-uv pip install git+https://github.com/NVlabs/nvdiffrast
+uv pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast
 
 # Verify nvdiffrast
 echo ""

@@ -49,7 +49,7 @@ uv sync
 if [ "$RUN_FAUNA_TESTS" = true ]; then
     echo ""
     echo "Installing nvdiffrast for Fauna tests..."
-    uv pip install git+https://github.com/NVlabs/nvdiffrast
+    uv pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast
 
     # Verify nvdiffrast
     uv run python -c "import nvdiffrast.torch as dr; dr.RasterizeCudaContext(); print('nvdiffrast OK')"
