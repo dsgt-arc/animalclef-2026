@@ -2,6 +2,60 @@
 
 Map lynxes onto Fauna 3D and create stitched composite textures for individual re-identification.
 
+## Dataset: CzechLynx
+
+Downloaded from Kaggle (`picekl/czechlynx`) to `~/scratch/animalclef-2026/data/czechlynx/`.
+
+### Real Images
+
+| Metric | Value |
+|--------|-------|
+| Total images | 39,760 |
+| Unique individuals | 319 |
+| Date range | 2006-01-02 to 2025-10-12 |
+| Sources | 3 (foe_carpaths, snpa, foe_bohemia) |
+| Locations | 86 |
+
+**Images per source:**
+
+| Source | Images | Individuals |
+|--------|--------|-------------|
+| foe_carpaths | 17,997 | 95 |
+| snpa | 14,941 | 169 |
+| foe_bohemia | 6,822 | 102 |
+
+**Images per individual distribution:**
+
+| min | p25 | median | p75 | max | mean |
+|-----|-----|--------|-----|-----|------|
+| 4 | 14 | 36 | 108 | 3,245 | 124.6 |
+
+**Train/test split (geo_aware):** 21,763 train / 17,997 test
+
+### Synthetic Images
+
+| Metric | Value |
+|--------|-------|
+| Total images | 40,000 |
+| Unique individuals | 299 |
+
+### Schema
+
+Key columns for our pipeline:
+- `unique_name` - lynx identity (e.g., "lynx_296")
+- `path` - relative image path
+- `mask` - RLE-encoded segmentation mask
+- `pose` - 20 keypoints (eyes, ears, paws, joints, etc.)
+
+To use with wildlife-datasets, rename `unique_name` → `identity`.
+
+### Download
+
+```bash
+# Requires Kaggle credentials (~/.kaggle/kaggle.json)
+sbatch jobs/download_czechlynx.sbatch
+```
+
 ## Setup
 
 ```bash
