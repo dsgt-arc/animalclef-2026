@@ -1,27 +1,16 @@
 [project]
-name = "animalclef-2026"
-version = "0.0.0"
-description = "Evans's workspace"
-requires-python = ">=3.11"
-dependencies = [
-  "luigi",
-  "numpy",
-  "pandas",
-  "timm>=1.0.20",
-  "torch",
-  "torchvision",
-  "typer",
-  "wildlife-datasets",
-  "wildlife-tools",
-  "huggingface-hub",
-  "safetensors",
-  "opencv-python",
-  "kornia",
-  "lightglue",
+name = "AnimalCLEF-2026-workspace"
+version = "0.1.0"
+description = "AnimalCLEF 2026 - Animal re-identification"
+readme = "README.md"
+authors = [
+    { name = "Evan Smith", email = "esmith446@gatech.edu" }
 ]
-
-[tool.uv.sources]
-# Install the latest wildlife-tools (includes WildFusion + gluefactory/LightGlue updates).
-wildlife-tools = { git = "https://github.com/WildlifeDatasets/wildlife-tools" }
+requires-python = ">=3.10"
+dependencies = []
 
 
+[tool.uv.workspace]
+members = [
+    "users/evan",
+]

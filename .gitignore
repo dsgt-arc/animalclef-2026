@@ -206,5 +206,6 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 
-# evan's edits. Will move data over to scratch later. 
-data/
+uv.lock
+
+artifacts

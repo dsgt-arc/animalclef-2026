@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=67", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "animalclef-2026"
+version = "0.0.0"
+description = "Evans's workspace"
+requires-python = ">=3.10"
+dependencies = [
+  "luigi",
+  "numpy",
+  "pandas",
+  "timm>=1.0.20",
+  "torch",
+  "torchvision",
+  "typer",
+  "wildlife-datasets",
+  "wildlife-tools",
+  "huggingface-hub",
+  "safetensors",
+  "opencv-python",
+  "kornia",
+  "lightglue",
+  "jupyter",
+]
+
+[project.optional-dependencies]
+sam3 = [
+  "transformers @ git+https://github.com/huggingface/transformers",
+  "einops",
+  "decord",
+  "psutil",
+]
+
+[project.scripts]
+wildfusion-baseline = "wildfusion_baseline.__main__:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.uv.sources]
+# Install the latest wildlife-tools (includes WildFusion + gluefactory/LightGlue updates).
+wildlife-tools = { git = "https://github.com/WildlifeDatasets/wildlife-tools" }

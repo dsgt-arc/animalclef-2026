@@ -24,8 +24,8 @@ Same Individual, Different Poses:
   Pose A              Pose B              Pose C
   ┌─────┐            ┌───────┐           ┌──┐
   │●  ● │            │ ●   ● │           │● │
-  │ ●●  │   ≠        │●●    │    ≠      │●●│
-  │●   ●│            │  ●  ●│           │● │
+  │ ●●  │   ≠        │●●     │    ≠      │●●│
+  │●   ●│            │  ●  ● │           │● │
   └─────┘            └───────┘           └──┘
 
   After UV Unwrapping → All map to same canonical texture

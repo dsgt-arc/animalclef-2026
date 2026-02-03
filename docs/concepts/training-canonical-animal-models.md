@@ -209,11 +209,6 @@ texture = model.sample_texture(image, uv_coords)
 - 3D-Fauna may struggle with curled poses
 - Consider fine-tuning on cat videos
 
-**Sea Turtle**:
-- Rigid shell simplifies shape
-- Main challenge: flipper articulation
-- May not need full 3D model—shell pattern is stable
-
 **Salamander**:
 - Elongated body, unusual skeleton
 - No existing model covers this body plan
