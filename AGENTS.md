@@ -35,3 +35,14 @@ Personal workspaces for notebooks, scratch work, and experiments. Each contribut
 ## openspec/
 
 Spec-driven development for code changes. Use OpenSpec when making changes to the codebase—not for research documentation.
+
+## PACE Cluster Constraints
+
+- **Home disk is limited (~20GB)**. Never create venvs, caches, or large files on the home filesystem.
+- Before running `uv sync` or `uv run`, always set:
+  ```bash
+  export UV_PROJECT_ENVIRONMENT=~/scratch/animalclef-2026/.venv
+  export UV_LINK_MODE=copy
+  ```
+- sbatch jobs use `UV_PROJECT_ENVIRONMENT=${TMPDIR}/${SLURM_JOB_ID}/.venv` for local NVMe — this is correct and should not be changed.
+- Model caches (`HF_HOME`, `TORCH_HOME`) must point to scratch, not home.

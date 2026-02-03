@@ -1,0 +1,60 @@
+# Pelage Pattern Unwrapping Experiment Configuration
+
+# Dataset settings
+dataset:
+  name: SealID
+  root: ~/scratch/animalclef-2026/data/SealID
+  segmented_root: ~/scratch/animalclef-2026/data/SealIDSegmented
+  img_load: full
+
+# Surface normal estimation
+normals:
+  model: metric3d_vit_small
+  canonical_size: [616, 1064]  # Metric3Dv2 expected input size
+  output_dir: ~/scratch/animalclef-2026/artifacts/001-unwrapping/normals
+
+# UV mapping network
+uv_network:
+  fourier_L: 10  # Number of Fourier encoding frequencies
+  hidden_dim: 256
+  num_layers: 6
+  pretrain_epochs: 100
+  train_epochs: 300
+  learning_rate: 1.0e-4  # Paper uses 1e-4 (was 1e-3)
+  batch_size: 4096  # Jacobian triples VRAM per sample (was 32768)
+  clip_threshold: 10.0  # Partial derivative clipping threshold
+  lambda_prox: 0.2  # Weight for proxy (identity) loss
+  lambda_z: 0.01  # Weight for normal direction loss
+
+# Laplacian UV mapping (CPU-only alternative)
+laplacian:
+  subsample: 1
+  weight_type: cotangent
+  clamp_min: 1.0e-6
+  output_dir: ~/scratch/animalclef-2026/artifacts/001-unwrapping/textures-laplacian
+  uv_dir: ~/scratch/animalclef-2026/artifacts/001-unwrapping/uv-laplacian
+
+# LSCM UV mapping (CPU-only, via libigl)
+lscm:
+  subsample: 1
+  max_vertices: 30000
+  output_dir: ~/scratch/animalclef-2026/artifacts/001-unwrapping/textures-lscm
+  uv_dir: ~/scratch/animalclef-2026/artifacts/001-unwrapping/uv-lscm
+
+# Texture unwrapping
+unwrap:
+  output_size: [512, 512]  # Unwrapped texture resolution
+  output_dir: ~/scratch/animalclef-2026/artifacts/001-unwrapping/textures
+
+# Evaluation
+evaluate:
+  max_keypoints: 512
+  force_keypoints: true
+  features: disk
+  matcher: lightglue
+
+# Output paths
+artifacts:
+  checkpoints: ~/scratch/animalclef-2026/artifacts/001-unwrapping/checkpoints
+  logs: ~/scratch/animalclef-2026/artifacts/001-unwrapping/logs
+  results: ~/scratch/animalclef-2026/artifacts/001-unwrapping/results

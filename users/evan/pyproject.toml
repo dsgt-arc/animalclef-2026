@@ -6,7 +6,11 @@ build-backend = "setuptools.build_meta"
 name = "animalclef-2026"
 version = "0.0.0"
 description = "Evans's workspace"
-requires-python = ">=3.10"
+readme = "README.md"
+authors = [
+  { name = "Evan Smith", email = "esmith446@gatech.edu" }
+]
+requires-python = ">=3.11"
 dependencies = [
   "luigi",
   "numpy",
