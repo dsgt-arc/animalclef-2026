@@ -93,7 +93,7 @@ uv sync
 
 # Install nvdiffrast from source (requires CUDA)
 echo "Installing nvdiffrast..."
-uv pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast
+uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" --no-build-isolation git+https://github.com/NVlabs/nvdiffrast
 
 # Verify nvdiffrast
 echo ""
