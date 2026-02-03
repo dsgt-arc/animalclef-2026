@@ -1,0 +1,46 @@
+# Lynx Texture Stitching Configuration
+
+# Paths
+paths:
+  fauna_checkpoint: "vendor/3DAnimals/checkpoints/fauna.pth"
+  czechlynx_root: "data/czechlynx"
+  output_dir: "artifacts"
+
+# Data preparation
+data:
+  image_size: 256
+  use_sam3_masks: true
+  mask_threshold: 0.5
+
+# Fauna inference
+fauna:
+  model: "fauna"
+  resolution: 256
+  batch_size: 1
+
+# UV extraction
+uv:
+  texture_size: 512
+  interpolation: "bilinear"
+
+# Stitching
+stitching:
+  # Blending method: "weighted_average" or "poisson"
+  method: "weighted_average"
+
+  # Quality weights
+  weights:
+    sharpness: 1.0
+    view_angle: 1.0
+    boundary_distance: 0.5
+
+  # Minimum quality threshold (0-1)
+  min_quality: 0.1
+
+  # Use Fauna texture MLP for missing regions
+  use_mlp_fallback: true
+
+# Evaluation
+evaluation:
+  test_individuals: 3
+  min_images_per_individual: 10
