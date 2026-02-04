@@ -1,6 +1,8 @@
 """Fauna 3D inference wrapper."""
 
+import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +10,17 @@ import numpy as np
 import torch
 import torchvision.transforms as T
 from PIL import Image
+
+
+@contextmanager
+def working_directory(path: Path):
+    """Context manager to temporarily change working directory."""
+    old_cwd = os.getcwd()
+    try:
+        os.chdir(path)
+        yield
+    finally:
+        os.chdir(old_cwd)
 
 
 class FaunaInference:
@@ -41,6 +54,42 @@ class FaunaInference:
         if str(fauna_root) not in sys.path:
             sys.path.insert(0, str(fauna_root))
 
+    def _load_config(self, config_path: Path | None = None):
+        """Load Fauna config using Hydra compose API.
+
+        Args:
+            config_path: Optional path to config file. If None, uses default.
+
+        Returns:
+            Composed OmegaConf config with all defaults resolved.
+        """
+        from hydra import compose, initialize_config_dir
+        from hydra.core.global_hydra import GlobalHydra
+
+        # Get config directory
+        fauna_root = Path(__file__).parents[7] / "vendor" / "3DAnimals"
+        config_dir = fauna_root / "config"
+
+        # Determine config name
+        if config_path:
+            config_name = Path(config_path).stem
+        else:
+            config_name = "test_fauna"
+
+        # Clear any existing Hydra instance
+        GlobalHydra.instance().clear()
+
+        # Initialize and compose config
+        with initialize_config_dir(config_dir=str(config_dir), version_base=None):
+            cfg = compose(config_name=config_name)
+
+        return cfg
+
+    @property
+    def fauna_root(self) -> Path:
+        """Get the Fauna root directory."""
+        return Path(__file__).parents[7] / "vendor" / "3DAnimals"
+
     @property
     def model(self):
         """Lazy-load the Fauna model."""
@@ -49,26 +98,21 @@ class FaunaInference:
 
             from model import build_model
             from model.utils.misc import setup_runtime
-            from omegaconf import OmegaConf
 
-            # Load config
-            if self.config_path:
-                cfg = OmegaConf.load(self.config_path)
-            else:
-                # Use default Fauna config
-                config_dir = (
-                    Path(__file__).parents[5] / "vendor" / "3DAnimals" / "config"
-                )
-                cfg = OmegaConf.load(config_dir / "test_fauna.yaml")
+            # Load config using Hydra compose
+            cfg = self._load_config(self.config_path)
 
             # Setup runtime
             self.device = setup_runtime(cfg)
 
-            # Build model
-            self._model = build_model(cfg.model)
+            # Build model from Fauna directory (required for loading tets data)
+            with working_directory(self.fauna_root):
+                self._model = build_model(cfg.model)
 
-            # Load checkpoint
-            cp = torch.load(self.checkpoint_path, map_location=self.device)
+            # Load checkpoint (weights_only=False for legacy Fauna checkpoints)
+            cp = torch.load(
+                self.checkpoint_path, map_location=self.device, weights_only=False
+            )
             self._model.load_model_state(cp)
             self._model.to(self.device)
             self._model.set_eval()
@@ -232,30 +276,43 @@ class FaunaInference:
         Args:
             shape: Mesh from inference outputs.
             output_path: Path to save OBJ file.
-            texture_path: Optional path to save texture image.
+            texture_path: Optional path to save texture image (unused, for API compat).
         """
-        self._setup_fauna_path()
-        from model.render.obj import write_obj
-
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Extract mesh data
-        v_pos = shape.v_pos[0].cpu().numpy()
-        v_tex = shape.v_tex[0].cpu().numpy() if shape.v_tex is not None else None
-        t_pos_idx = shape.t_pos_idx[0].cpu().numpy()
+        # Extract mesh data (detach from autograd graph)
+        v_pos = shape.v_pos[0].detach().cpu().numpy()
+        v_tex = (
+            shape.v_tex[0].detach().cpu().numpy() if shape.v_tex is not None else None
+        )
+        t_pos_idx = shape.t_pos_idx[0].detach().cpu().numpy()
         t_tex_idx = (
-            shape.t_tex_idx[0].cpu().numpy() if shape.t_tex_idx is not None else None
+            shape.t_tex_idx[0].detach().cpu().numpy()
+            if shape.t_tex_idx is not None
+            else None
         )
 
-        write_obj(
-            str(output_path),
-            v_pos,
-            t_pos_idx,
-            v_tex,
-            t_tex_idx,
-            material_path=str(texture_path) if texture_path else None,
-        )
+        # Write OBJ file directly
+        with open(output_path, "w") as f:
+            # Write vertices
+            for v in v_pos:
+                f.write(f"v {v[0]:.6f} {v[1]:.6f} {v[2]:.6f}\n")
+
+            # Write texture coordinates if available
+            if v_tex is not None:
+                for vt in v_tex:
+                    f.write(f"vt {vt[0]:.6f} {vt[1]:.6f}\n")
+
+            # Write faces (OBJ uses 1-indexed)
+            if v_tex is not None and t_tex_idx is not None:
+                for fp, ft in zip(t_pos_idx, t_tex_idx):
+                    f.write(
+                        f"f {fp[0] + 1}/{ft[0] + 1} {fp[1] + 1}/{ft[1] + 1} {fp[2] + 1}/{ft[2] + 1}\n"
+                    )
+            else:
+                for fp in t_pos_idx:
+                    f.write(f"f {fp[0] + 1} {fp[1] + 1} {fp[2] + 1}\n")
 
     def save_pose(self, pose: torch.Tensor, output_path: str | Path):
         """Save pose parameters to text file.
@@ -292,7 +349,7 @@ class FaunaInference:
             if img.shape[0] == 3:
                 img = torch.cat([img, mask[0:1]], dim=0)
 
-        img = img.permute(1, 2, 0).cpu().numpy()
+        img = img.detach().permute(1, 2, 0).cpu().numpy()
         img = (img * 255).astype(np.uint8)
 
         Image.fromarray(img).save(output_path)

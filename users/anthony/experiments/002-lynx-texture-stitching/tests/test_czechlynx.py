@@ -1,7 +1,5 @@
 """Tests for CzechLynx dataset access."""
 
-from pathlib import Path
-
 import pytest
 
 
@@ -19,70 +17,51 @@ class TestCzechLynxImport:
 
     def test_czechlynx_class_exists(self):
         """CzechLynx class should exist in wildlife_datasets."""
-        try:
-            from wildlife_datasets import CzechLynx
+        from wildlife_datasets.datasets import CzechLynx
 
-            assert CzechLynx is not None
-        except ImportError:
-            pytest.skip("CzechLynx not available in wildlife-datasets")
+        assert CzechLynx is not None
 
 
 class TestCzechLynxDataset:
     """Tests for CzechLynx dataset access (requires data)."""
 
-    @pytest.fixture
-    def dataset_root(self):
-        """Get CzechLynx dataset root path."""
-        # Try common paths
-        paths = [
-            Path("data/czechlynx"),
-            Path("../../data/czechlynx"),
-            Path("/data/czechlynx"),
-        ]
-
-        for path in paths:
-            if path.exists() and (path / "metadata.csv").exists():
-                return path
-
-        pytest.skip("CzechLynx dataset not found")
-
-    def test_dataset_loads(self, dataset_root):
+    def test_dataset_loads(self, czechlynx_root):
         """CzechLynx dataset should load from root."""
-        from wildlife_datasets import CzechLynx
+        from wildlife_datasets.datasets import CzechLynx
 
-        ds = CzechLynx(root=str(dataset_root))
+        ds = CzechLynx(root=str(czechlynx_root))
         assert ds is not None
 
-    def test_dataset_has_images(self, dataset_root):
+    def test_dataset_has_images(self, czechlynx_root):
         """CzechLynx should have images."""
-        from wildlife_datasets import CzechLynx
+        from wildlife_datasets.datasets import CzechLynx
 
-        ds = CzechLynx(root=str(dataset_root))
+        ds = CzechLynx(root=str(czechlynx_root))
         assert len(ds) > 0
 
-    def test_dataset_has_identities(self, dataset_root):
+    def test_dataset_has_identities(self, czechlynx_root):
         """CzechLynx should have individual identities."""
-        from wildlife_datasets import CzechLynx
+        from wildlife_datasets.datasets import CzechLynx
 
-        ds = CzechLynx(root=str(dataset_root))
+        ds = CzechLynx(root=str(czechlynx_root))
         df = ds.df
 
         assert "identity" in df.columns
         unique_ids = df["identity"].nunique()
         assert unique_ids > 0
 
-    def test_dataset_has_paths(self, dataset_root):
+    def test_dataset_has_paths(self, czechlynx_root):
         """CzechLynx images should have valid paths."""
-        from wildlife_datasets import CzechLynx
+        from wildlife_datasets.datasets import CzechLynx
 
-        ds = CzechLynx(root=str(dataset_root))
+        ds = CzechLynx(root=str(czechlynx_root))
         df = ds.df
 
         assert "path" in df.columns
 
         # Check a few paths exist
         for _, row in df.head(5).iterrows():
-            img_path = dataset_root / row["path"]
+            img_path = czechlynx_root / row["path"]
             assert img_path.exists(), f"Image not found: {img_path}"
 
 
