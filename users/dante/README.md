@@ -1,7 +1,7 @@
 # Danté's workspace
 
 ## Updating...
-![typing.gif](assets\typing.gif)
+![typing.gif](assets/typing.gif)
 
 ## references
 https://github.com/WildlifeDatasets/wildlife-tools
