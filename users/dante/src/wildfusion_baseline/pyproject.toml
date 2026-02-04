@@ -1,0 +1,13 @@
+[project]
+name = "wildfusion-baseline"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "typer>=0.21.1",
+    "wildlife-tools",
+]
+
+[tool.uv.sources]
+wildlife-tools = { git = "https://github.com/WildlifeDatasets/wildlife-tools" }
