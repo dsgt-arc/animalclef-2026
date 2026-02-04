@@ -79,9 +79,32 @@ Challenges in test set:
 cd users/anthony/experiments/002-lynx-texture-stitching
 uv sync
 
-# Verify environment
-uv run pytest tests/test_env.py tests/test_fauna_import.py -v
+# Verify environment (CPU only)
+uv run pytest tests/ -v --ignore=tests/test_fauna_import.py
+
+# Full test suite with Fauna (requires GPU)
+sbatch jobs/run_tests.sbatch --fauna
 ```
+
+## Test Status
+
+**All 66 tests passing** (as of 2026-02-04)
+
+| Test Module | Tests | Status |
+|-------------|-------|--------|
+| test_env.py | 13 | Pass |
+| test_czechlynx.py | 9 | Pass |
+| test_blender.py | 10 | Pass |
+| test_quality.py | 10 | Pass |
+| test_visibility.py | 10 | Pass |
+| test_fauna_import.py | 14 | Pass (GPU) |
+
+### Key Infrastructure Fixes
+
+- **Hydra config loading**: Use `hydra.compose()` instead of `OmegaConf.load()` to resolve Fauna config defaults
+- **Working directory**: Load Fauna model from `vendor/3DAnimals/` for tets data access
+- **PyTorch 2.6+ compatibility**: Use `weights_only=False` for legacy checkpoint loading
+- **CzechLynx data path**: Data located at `~/scratch/animalclef-2026/data/czechlynx/`
 
 ## Quick Start
 
