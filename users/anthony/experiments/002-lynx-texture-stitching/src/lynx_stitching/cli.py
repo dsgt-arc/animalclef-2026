@@ -183,6 +183,8 @@ def infer(
     checkpoint: Optional[Path] = typer.Option(None, help="Fauna checkpoint path"),
     config: Optional[Path] = typer.Option(None, help="Fauna config path"),
     uv_size: int = typer.Option(512, help="UV texture resolution"),
+    shard: Optional[int] = typer.Option(None, help="Shard index (0-based)"),
+    num_shards: Optional[int] = typer.Option(None, help="Total number of shards"),
     force: bool = typer.Option(False, help="Re-process even if outputs exist"),
 ):
     """Run Fauna inference and UV extraction in a single pass."""
@@ -207,6 +209,25 @@ def infer(
     rgb_files = sorted(input.rglob("*_rgb.png"))
     typer.echo(f"Found {len(rgb_files)} images")
 
+    # Shard the file list if requested
+    if (shard is None) != (num_shards is None):
+        typer.echo("--shard and --num-shards must be provided together", err=True)
+        raise typer.Exit(1)
+    if shard is not None and num_shards is not None:
+        if num_shards < 1 or shard < 0 or shard >= num_shards:
+            typer.echo(f"Invalid shard {shard} for {num_shards} shards", err=True)
+            raise typer.Exit(1)
+        total = len(rgb_files)
+        start = (total * shard) // num_shards
+        end = (total * (shard + 1)) // num_shards
+        rgb_files = rgb_files[start:end]
+        typer.echo(
+            f"Shard {shard}/{num_shards}: processing images {start}-{end} ({len(rgb_files)} images)"
+        )
+        if not rgb_files:
+            typer.echo("Shard is empty, nothing to do")
+            return
+
     skipped = 0
     for rgb_path in tqdm(rgb_files, desc="Running inference"):
         rel_path = rgb_path.relative_to(input)
@@ -226,8 +247,7 @@ def infer(
         # Run inference (once)
         outputs = fauna.infer(image)
 
-        # Save mesh, pose, render
-        fauna.save_mesh_obj(outputs["shape"], out_dir / f"{name}_mesh.obj")
+        # Save pose, render (mesh save skipped — only needed in-memory for UV extraction)
         fauna.save_pose(outputs["pose"], out_dir / f"{name}_pose.txt")
         renders = fauna.render(outputs, ["shaded"])
         fauna.save_render(renders["shaded"], out_dir / f"{name}_render.png")
@@ -387,10 +407,12 @@ def _infer_main(
     checkpoint: Optional[Path] = typer.Option(None, help="Fauna checkpoint path"),
     config: Optional[Path] = typer.Option(None, help="Fauna config path"),
     uv_size: int = typer.Option(512, help="UV texture resolution"),
+    shard: Optional[int] = typer.Option(None, help="Shard index (0-based)"),
+    num_shards: Optional[int] = typer.Option(None, help="Total number of shards"),
     force: bool = typer.Option(False, help="Re-process even if outputs exist"),
 ):
     """Run Fauna inference and UV extraction in a single pass."""
-    infer(input, output, checkpoint, config, uv_size, force)
+    infer(input, output, checkpoint, config, uv_size, shard, num_shards, force)
 
 
 @inference_app.command()

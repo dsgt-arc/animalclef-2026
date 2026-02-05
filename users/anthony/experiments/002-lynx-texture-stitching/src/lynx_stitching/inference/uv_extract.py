@@ -118,23 +118,26 @@ def project_image_to_uv(
         # Get UV coordinates of visible pixels
         uv_coords = uv_interp[visible]  # [N, 2]
 
-        # Convert UV to pixel indices
-        uv_px = (uv_coords * torch.tensor(uv_resolution, device=device).float()).long()
-        uv_px = uv_px.clamp(
-            min=torch.zeros(2, device=device).long(),
-            max=torch.tensor(uv_resolution, device=device).long() - 1,
-        )
+        # Convert UV to pixel indices: uv_coords is [u, v], uv_resolution is (H, W)
+        uv_h, uv_w = uv_resolution
+        u_px = (uv_coords[:, 0] * uv_w).long().clamp(0, uv_w - 1)
+        v_px = (uv_coords[:, 1] * uv_h).long().clamp(0, uv_h - 1)
 
         # Sample source image at visible screen pixels
         # Image is [1, 3, H, W], need to sample at visible positions
         y_coords, x_coords = torch.where(visible[0])
         colors = image[0, :, y_coords, x_coords].T  # [N, 3]
 
-        # Scatter to UV texture (with averaging)
-        for i in range(len(uv_px)):
-            u, v = uv_px[i]
-            uv_texture[0, v, u] += colors[i]
-            uv_counts[0, v, u] += 1
+        # Scatter to UV texture (vectorized)
+        flat_idx = v_px * uv_w + u_px  # [N]
+        uv_texture_flat = uv_texture.view(1, -1, 3)  # [1, H*W, 3]
+        uv_counts_flat = uv_counts.view(1, -1, 1)  # [1, H*W, 1]
+        idx_3 = flat_idx.unsqueeze(0).unsqueeze(-1).expand(1, -1, 3)  # [1, N, 3]
+        idx_1 = flat_idx.unsqueeze(0).unsqueeze(-1).expand(1, -1, 1)  # [1, N, 1]
+        uv_texture_flat.scatter_add_(1, idx_3, colors.unsqueeze(0))
+        uv_counts_flat.scatter_add_(
+            1, idx_1, torch.ones_like(idx_1, dtype=uv_counts.dtype)
+        )
 
     # Average where multiple pixels map to same UV location
     uv_texture = uv_texture / (uv_counts + 1e-8)

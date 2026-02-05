@@ -4,11 +4,13 @@
 #SBATCH -N1 -n1 --cpus-per-task=8 --mem-per-cpu=4G
 #SBATCH --gres=gpu:1
 #SBATCH -p gpu-rtx6000
-#SBATCH -t360 -qembers
+#SBATCH -t480 -qembers
 #SBATCH --output=logs/phase1-%j.out
-#SBATCH --dependency=singleton
 
-# Usage: sbatch jobs/phase1_inference.sbatch
+# Usage:
+#   sbatch jobs/phase1_inference.sbatch                                           # run all images
+#   sbatch -J lynx-phase1-s0 --dependency=singleton jobs/phase1_inference.sbatch 0 10  # shard 0 of 10
+#   for i in $(seq 0 9); do sbatch -J lynx-phase1-s$i --dependency=singleton jobs/phase1_inference.sbatch $i 10; done
 #
 # Phase 1: Fauna Inference and UV Extraction
 # - Prepares CzechLynx data for Fauna format
@@ -18,10 +20,21 @@
 
 set -eu
 
-cd ${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}
+SHARD=${1:-}
+NUM_SHARDS=${2:-}
+
+if [ -n "$SHARD" ] && [ -z "$NUM_SHARDS" ]; then
+    echo "ERROR: shard index requires num_shards (usage: $0 SHARD NUM_SHARDS)"
+    exit 1
+fi
+
+cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
 
 echo "=============================================="
 echo "Job: Lynx Phase 1 - Fauna Inference"
+if [ -n "$SHARD" ]; then
+    echo "Shard: $SHARD / $NUM_SHARDS"
+fi
 echo "=============================================="
 hostname
 date
@@ -31,8 +44,7 @@ echo ""
 # Setup paths
 scratch_dir=$(realpath ~/scratch/animalclef-2026)
 repo_dir=$(pwd)
-# Repo root is 4 levels up from experiment dir
-repo_root=$(realpath ../../../../)
+repo_root=$(git rev-parse --show-toplevel)
 fauna_checkpoint="${repo_root}/vendor/3DAnimals/results/fauna/pretrained_fauna/pretrained_fauna.pth"
 
 # Install venv to TMPDIR (NVMe) for fast I/O during job
@@ -75,13 +87,17 @@ uv run lynx-prepare \
     --size 256
 
 # Stage 2: Fauna inference + UV extraction (idempotent - skips existing outputs)
-# Re-submitting this job after a crash will resume from where it left off.
 echo ""
 echo "=== Stage 2: Fauna Inference + UV Extraction ==="
+shard_args=""
+if [ -n "$SHARD" ]; then
+    shard_args="--shard $SHARD --num-shards $NUM_SHARDS"
+fi
 uv run lynx-infer \
     --input artifacts/prepared/ \
     --output artifacts/fauna_outputs/ \
-    --checkpoint "${fauna_checkpoint}"
+    --checkpoint "${fauna_checkpoint}" \
+    $shard_args
 
 echo ""
 echo "=== Phase 1 Complete ==="
