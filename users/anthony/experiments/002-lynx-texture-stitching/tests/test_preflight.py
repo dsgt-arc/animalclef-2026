@@ -1,0 +1,56 @@
+"""Preflight checks for pipeline jobs.
+
+These tests FAIL (not skip) when prerequisites are missing.
+Run before expensive pipeline stages to catch setup issues early:
+
+    pytest tests/test_preflight.py -v --tb=short
+"""
+
+import importlib.util
+
+from conftest import CHECKPOINT_PATH, FAUNA_ROOT, get_czechlynx_root
+
+
+class TestPreflightFauna:
+    """Assert Fauna prerequisites exist. Failures mean setup_fauna.sbatch needs to run."""
+
+    def test_fauna_root_exists(self):
+        assert FAUNA_ROOT.exists(), (
+            f"Fauna vendor dir not found at {FAUNA_ROOT}. "
+            "Run: git submodule update --init vendor/3DAnimals"
+        )
+
+    def test_checkpoint_exists(self):
+        assert CHECKPOINT_PATH.exists(), (
+            f"Fauna checkpoint not found at {CHECKPOINT_PATH}. "
+            "Run: sbatch jobs/setup_fauna.sbatch"
+        )
+
+    def test_cuda_available(self):
+        import torch
+
+        assert torch.cuda.is_available(), "CUDA not available on this node"
+
+    def test_nvdiffrast_installed(self):
+        assert importlib.util.find_spec("nvdiffrast") is not None, (
+            "nvdiffrast not installed. Run: sbatch jobs/setup_fauna.sbatch"
+        )
+
+
+class TestPreflightData:
+    """Assert dataset prerequisites exist."""
+
+    def test_czechlynx_root_exists(self):
+        root = get_czechlynx_root()
+        assert root.exists(), (
+            f"CzechLynx dataset not found at {root}. "
+            "Run: sbatch jobs/download_czechlynx.sbatch"
+        )
+
+    def test_czechlynx_metadata_exists(self):
+        root = get_czechlynx_root()
+        metadata = root / "metadata.csv"
+        assert metadata.exists(), (
+            f"metadata.csv not found at {metadata}. "
+            "Create symlink: ln -s CzechLynxDataset-Metadata-Real.csv metadata.csv"
+        )

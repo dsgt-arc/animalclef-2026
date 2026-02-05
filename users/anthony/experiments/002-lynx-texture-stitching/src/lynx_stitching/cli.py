@@ -61,7 +61,9 @@ def inference(
     from .inference import FaunaInference
 
     if checkpoint is None:
-        checkpoint = Path("vendor/3DAnimals/checkpoints/fauna.pth")
+        checkpoint = Path(
+            "vendor/3DAnimals/results/fauna/pretrained_fauna/pretrained_fauna.pth"
+        )
 
     if not checkpoint.exists():
         typer.echo(f"Checkpoint not found: {checkpoint}", err=True)
@@ -116,7 +118,9 @@ def extract_uv(
     from .inference.uv_extract import save_uv_texture, save_visibility_mask
 
     if checkpoint is None:
-        checkpoint = Path("vendor/3DAnimals/checkpoints/fauna.pth")
+        checkpoint = Path(
+            "vendor/3DAnimals/results/fauna/pretrained_fauna/pretrained_fauna.pth"
+        )
 
     typer.echo(f"Loading Fauna from {checkpoint}")
     fauna = FaunaInference(checkpoint)

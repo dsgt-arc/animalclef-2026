@@ -35,33 +35,27 @@ repo_dir=$(pwd)
 export UV_PROJECT_ENVIRONMENT="${TMPDIR}/.venv"
 export UV_LINK_MODE=copy
 
+export CZECHLYNX_ROOT="${scratch_dir}/data/czechlynx"
+
 echo "Repo dir: $repo_dir"
 echo "Scratch dir: $scratch_dir"
 echo "Venv: $UV_PROJECT_ENVIRONMENT"
+echo "CzechLynx: $CZECHLYNX_ROOT"
 echo ""
 
 # Install dependencies
 echo "Installing dependencies..."
 uv sync
 
-# Verify GPU is available
-echo ""
-echo "Verifying CUDA..."
-uv run python -c "import torch; print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Device: {torch.cuda.get_device_name(0) if torch.cuda.is_available() else \"N/A\"}')"
+# Install CUDA extensions (not in pyproject.toml, require --no-build-isolation)
+echo "Installing nvdiffrast..."
+uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" --no-build-isolation git+https://github.com/NVlabs/nvdiffrast
 
-# Run environment tests
+# Preflight checks - fail fast if prerequisites are missing
 echo ""
-echo "Running environment tests..."
-uv run pytest tests/test_env.py -v --tb=short || {
-    echo "ERROR: Environment tests failed!"
-    exit 1
-}
-
-# Run Fauna import tests
-echo ""
-echo "Running Fauna import tests..."
-uv run pytest tests/test_fauna_import.py -v --tb=short || {
-    echo "ERROR: Fauna import tests failed!"
+echo "Running preflight checks..."
+uv run pytest tests/test_preflight.py -v --tb=short || {
+    echo "ERROR: Preflight checks failed! See above for setup instructions."
     exit 1
 }
 
@@ -70,6 +64,7 @@ echo ""
 echo "=== Phase 1a: Data Preparation ==="
 uv run lynx-prepare \
     --dataset czechlynx \
+    --root "${scratch_dir}/data/czechlynx" \
     --output artifacts/prepared/ \
     --size 256
 

@@ -1,9 +1,17 @@
 """Pytest configuration and shared fixtures."""
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
+
+# Canonical path constants -- single source of truth
+REPO_ROOT = Path(__file__).parents[5]
+FAUNA_ROOT = REPO_ROOT / "vendor" / "3DAnimals"
+CHECKPOINT_PATH = (
+    FAUNA_ROOT / "results" / "fauna" / "pretrained_fauna" / "pretrained_fauna.pth"
+)
 
 
 def get_czechlynx_root() -> Path:
@@ -21,11 +29,15 @@ def get_czechlynx_root() -> Path:
         return scratch_root
 
     # Fallback to repo-level data directory
-    repo_root = Path(__file__).parents[
-        4
-    ]  # tests -> 002-lynx -> experiments -> anthony -> users
-    repo_root = repo_root.parent.parent  # -> animalclef-2026
-    return repo_root / "data" / "czechlynx"
+    return REPO_ROOT / "data" / "czechlynx"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _fauna_on_path():
+    """Ensure Fauna vendor directory is on sys.path for all tests."""
+    fauna_str = str(FAUNA_ROOT)
+    if fauna_str not in sys.path:
+        sys.path.insert(0, fauna_str)
 
 
 @pytest.fixture(scope="session")

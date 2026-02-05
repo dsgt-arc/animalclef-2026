@@ -191,7 +191,7 @@ def prepare_czechlynx(
         Dictionary mapping individual IDs to list of prepared image names.
     """
     try:
-        from wildlife_datasets import CzechLynx
+        from wildlife_datasets.datasets import CzechLynx
     except ImportError:
         raise ImportError(
             "wildlife-datasets package required. "
