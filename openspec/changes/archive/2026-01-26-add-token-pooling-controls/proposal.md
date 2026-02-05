@@ -12,7 +12,7 @@ Current DINOv2/DINOv3 runs always use the default pooled output from timm, which
 
 ## Impact
 - Affected specs: wildfusion-baseline
-- Affected code: `users/evan/src/wildfusion_baseline/cli/*.py`, `users/evan/src/wildfusion_baseline/config.py`, `users/evan/src/wildfusion_baseline/pipelines.py`, `users/evan/src/wildfusion_baseline/extractors.py`, `users/evan/src/wildfusion_baseline/tasks/*`
+- Affected code: `users/evan/wildfusion_baseline/cli/*.py`, `users/evan/wildfusion_baseline/config.py`, `users/evan/wildfusion_baseline/pipelines.py`, `users/evan/wildfusion_baseline/extractors.py`, `users/evan/wildfusion_baseline/tasks/*`
 - Operational: adds new CLI flags and new artifact naming for token pooling experiments
 
 ## References

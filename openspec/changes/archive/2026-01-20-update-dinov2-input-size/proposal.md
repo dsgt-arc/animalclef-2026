@@ -10,5 +10,5 @@ The WildFusion Slurm job fails during calibration because the DINOv2 timm models
 
 ## Impact
 - Affected specs: wildfusion-baseline (new)
-- Affected code: `users/evan/src/wildfusion_baseline/extractors.py`, `users/evan/src/wildfusion_baseline/pipelines.py`, `users/evan/README.md`
+- Affected code: `users/evan/wildfusion_baseline/extractors.py`, `users/evan/wildfusion_baseline/pipelines.py`, `users/evan/README.md`
 - Operational: cached DINOv2 features/similarity artifacts from 512px preprocessing are no longer comparable.

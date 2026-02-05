@@ -208,4 +208,8 @@ __marimo__/
 
 uv.lock
 
-artifacts
+**/artifacts/logs/
+**/artifacts/*.err
+**/artifacts/*.out
+artifacts/
+.vscode

@@ -14,4 +14,4 @@ Giraffes and Zebras (GZGC) and WhaleSharkID are part of the WildFusion benchmark
 ## Impact
 
 - Affected specs: wildfusion-baseline
-- Affected code: users/evan/src/wildfusion_baseline/*, users/evan/wildfusion-baseline-checklist.md
+- Affected code: users/evan/wildfusion_baseline/*, users/evan/wildfusion-baseline-checklist.md

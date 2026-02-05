@@ -11,6 +11,6 @@ Baseline accuracy on WhaleSharkID is below the paper target and experiment 001 (
 
 ## Impact
 - Affected specs: wildfusion-baseline (new)
-- Affected code: `users/evan/src/wildfusion_baseline/cli/*.py`, `users/evan/src/wildfusion_baseline/tasks/*`, `users/evan/src/wildfusion_baseline/tasks/base.py`
+- Affected code: `users/evan/wildfusion_baseline/cli/*.py`, `users/evan/wildfusion_baseline/tasks/*`, `users/evan/wildfusion_baseline/tasks/base.py`
 - Affected docs/templates: `users/evan/README.md`, `users/evan/wildfusion-baseline-checklist.md`, experiment templates
 - Operational: WhaleSharkID and GZGC runs can enable bbox-cropped preprocessing via CLI
