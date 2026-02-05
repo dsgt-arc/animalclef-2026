@@ -186,6 +186,9 @@ def extract_uv_texture(
     # Fill missing regions with MLP if requested
     if use_mlp_fallback and outputs.get("texture_pred") is not None:
         missing = (visibility < 0.5) & (uv_mask > 0.5)
+        missing = missing.squeeze(
+            -1
+        )  # [1, H, W] for boolean indexing on [1, H, W, C] tensors
         if missing.any():
             texture_pred = outputs["texture_pred"]
             im_features = outputs.get("im_features")
@@ -223,7 +226,7 @@ def save_uv_texture(
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    img = uv_texture[0].clamp(0, 1).cpu().numpy()
+    img = uv_texture[0].detach().clamp(0, 1).cpu().numpy()
     img = (img * 255).astype(np.uint8)
 
     Image.fromarray(img).save(output_path)
@@ -242,7 +245,7 @@ def save_visibility_mask(
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    mask = visibility[0, :, :, 0].cpu().numpy()
+    mask = visibility[0, :, :, 0].detach().cpu().numpy()
     mask = (mask * 255).astype(np.uint8)
 
     Image.fromarray(mask).save(output_path)

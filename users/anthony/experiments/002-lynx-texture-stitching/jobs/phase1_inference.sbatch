@@ -54,6 +54,8 @@ uv sync
 # Install CUDA extensions (not in pyproject.toml, require --no-build-isolation)
 echo "Installing nvdiffrast..."
 uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" --no-build-isolation git+https://github.com/NVlabs/nvdiffrast
+echo "Installing pytorch3d..."
+uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" --no-build-isolation git+https://github.com/facebookresearch/pytorch3d.git
 
 # Preflight checks - fail fast if prerequisites are missing
 echo ""

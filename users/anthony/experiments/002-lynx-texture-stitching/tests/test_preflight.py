@@ -52,6 +52,11 @@ class TestPreflightFauna:
             "nvdiffrast not installed. Run: sbatch jobs/setup_fauna.sbatch"
         )
 
+    def test_pytorch3d_installed(self):
+        assert importlib.util.find_spec("pytorch3d") is not None, (
+            "pytorch3d not installed. Fauna's AnimalModel requires it."
+        )
+
 
 class TestPreflightData:
     """Assert dataset prerequisites exist."""
