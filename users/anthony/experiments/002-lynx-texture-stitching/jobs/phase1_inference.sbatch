@@ -59,29 +59,22 @@ uv run pytest tests/test_preflight.py -v --tb=short || {
     exit 1
 }
 
-# Phase 1a: Data preparation
+# Stage 1: Data preparation (idempotent - skips existing outputs)
 echo ""
-echo "=== Phase 1a: Data Preparation ==="
+echo "=== Stage 1: Data Preparation ==="
 uv run lynx-prepare \
     --dataset czechlynx \
-    --root "${scratch_dir}/data/czechlynx" \
+    --root "${CZECHLYNX_ROOT}" \
     --output artifacts/prepared/ \
     --size 256
 
-# Phase 1b: Fauna inference + UV extraction
+# Stage 2: Fauna inference + UV extraction (idempotent - skips existing outputs)
+# Re-submitting this job after a crash will resume from where it left off.
 echo ""
-echo "=== Phase 1b: Fauna Inference ==="
-uv run lynx-inference \
+echo "=== Stage 2: Fauna Inference + UV Extraction ==="
+uv run lynx-infer \
     --input artifacts/prepared/ \
     --output artifacts/fauna_outputs/
-
-# Phase 1c: Extract UV textures
-echo ""
-echo "=== Phase 1c: UV Extraction ==="
-uv run lynx-extract-uv \
-    --input artifacts/prepared/ \
-    --fauna-outputs artifacts/fauna_outputs/ \
-    --output artifacts/uv_textures/
 
 echo ""
 echo "=== Phase 1 Complete ==="
@@ -90,5 +83,4 @@ echo ""
 echo "Outputs:"
 echo "  - Prepared images: artifacts/prepared/"
 echo "  - Fauna outputs: artifacts/fauna_outputs/"
-echo "  - UV textures: artifacts/uv_textures/"
 find artifacts -type f | wc -l | xargs -I {} echo "  - Total files: {}"

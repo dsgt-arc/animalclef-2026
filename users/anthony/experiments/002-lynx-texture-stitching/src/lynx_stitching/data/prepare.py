@@ -176,6 +176,7 @@ def prepare_czechlynx(
     individuals: list[str] | None = None,
     min_images: int = 1,
     use_existing_masks: bool = True,
+    force: bool = False,
 ) -> dict[str, list[str]]:
     """Prepare CzechLynx dataset for Fauna inference.
 
@@ -186,6 +187,7 @@ def prepare_czechlynx(
         individuals: Optional list of individual IDs to process.
         min_images: Minimum images per individual.
         use_existing_masks: Whether to use existing masks if available.
+        force: Re-process images even if outputs already exist.
 
     Returns:
         Dictionary mapping individual IDs to list of prepared image names.
@@ -206,14 +208,25 @@ def prepare_czechlynx(
 
     # Track prepared images per individual
     prepared: dict[str, list[str]] = {}
+    skipped = 0
 
     # Process images
-    for identity, image_id, image_path in tqdm(
-        list(iter_czechlynx_images(dataset, individuals, min_images)),
-        desc="Preparing images",
-    ):
+    all_images = list(iter_czechlynx_images(dataset, individuals, min_images))
+    for identity, image_id, image_path in tqdm(all_images, desc="Preparing images"):
         # Create individual directory
         individual_dir = output_dir / identity
+        name = f"img_{image_id}"
+
+        # Skip if outputs already exist
+        rgb_out = individual_dir / f"{name}_rgb.png"
+        mask_out = individual_dir / f"{name}_mask.png"
+        if not force and rgb_out.exists() and mask_out.exists():
+            skipped += 1
+            if identity not in prepared:
+                prepared[identity] = []
+            prepared[identity].append(name)
+            continue
+
         individual_dir.mkdir(parents=True, exist_ok=True)
 
         # Load image
@@ -233,12 +246,15 @@ def prepare_czechlynx(
         resized_image, resized_mask = prepare_image_for_fauna(image, mask, size)
 
         # Save
-        name = f"img_{image_id}"
         save_fauna_input(resized_image, resized_mask, individual_dir, name)
 
         # Track
         if identity not in prepared:
             prepared[identity] = []
         prepared[identity].append(name)
+
+    processed = len(all_images) - skipped
+    if skipped > 0:
+        tqdm.write(f"Skipped {skipped}, processed {processed}")
 
     return prepared

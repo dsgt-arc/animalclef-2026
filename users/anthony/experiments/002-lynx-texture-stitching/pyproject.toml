@@ -32,6 +32,7 @@ dev = ["pytest", "pytest-cov"]
 
 [project.scripts]
 lynx-prepare = "lynx_stitching.cli:prepare_cli"
+lynx-infer = "lynx_stitching.cli:infer_cli"
 lynx-inference = "lynx_stitching.cli:inference_cli"
 lynx-extract-uv = "lynx_stitching.cli:extract_uv_cli"
 lynx-stitch = "lynx_stitching.cli:stitch_cli"

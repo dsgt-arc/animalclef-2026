@@ -19,6 +19,7 @@ def prepare(
         None, help="Comma-separated list of individual IDs to process"
     ),
     min_images: int = typer.Option(1, help="Minimum images per individual"),
+    force: bool = typer.Option(False, help="Re-process even if outputs exist"),
 ):
     """Prepare dataset for Fauna inference."""
     from .data import prepare_czechlynx
@@ -37,6 +38,7 @@ def prepare(
         size=size,
         individuals=individual_list,
         min_images=min_images,
+        force=force,
     )
 
     typer.echo(f"Prepared {len(prepared)} individuals")
@@ -156,6 +158,90 @@ def extract_uv(
     typer.echo(f"Saved UV textures to {output}")
 
 
+INFER_OUTPUTS = ("_mesh.obj", "_pose.txt", "_render.png", "_uv.png", "_vis.png")
+
+
+def _infer_outputs_exist(out_dir: Path, name: str) -> bool:
+    """Check if all inference output files exist for an image."""
+    return all((out_dir / f"{name}{suffix}").exists() for suffix in INFER_OUTPUTS)
+
+
+@app.command()
+def infer(
+    input: Path = typer.Option(
+        Path("artifacts/prepared"), help="Input directory with prepared images"
+    ),
+    output: Path = typer.Option(
+        Path("artifacts/fauna_outputs"), help="Output directory"
+    ),
+    checkpoint: Optional[Path] = typer.Option(None, help="Fauna checkpoint path"),
+    config: Optional[Path] = typer.Option(None, help="Fauna config path"),
+    uv_size: int = typer.Option(512, help="UV texture resolution"),
+    force: bool = typer.Option(False, help="Re-process even if outputs exist"),
+):
+    """Run Fauna inference and UV extraction in a single pass."""
+    from tqdm import tqdm
+
+    from .inference import FaunaInference, extract_uv_texture
+    from .inference.uv_extract import save_uv_texture, save_visibility_mask
+
+    if checkpoint is None:
+        checkpoint = Path(
+            "vendor/3DAnimals/results/fauna/pretrained_fauna/pretrained_fauna.pth"
+        )
+
+    if not checkpoint.exists():
+        typer.echo(f"Checkpoint not found: {checkpoint}", err=True)
+        raise typer.Exit(1)
+
+    typer.echo(f"Loading Fauna from {checkpoint}")
+    fauna = FaunaInference(checkpoint, config)
+
+    # Find all prepared images
+    rgb_files = sorted(input.rglob("*_rgb.png"))
+    typer.echo(f"Found {len(rgb_files)} images")
+
+    skipped = 0
+    for rgb_path in tqdm(rgb_files, desc="Running inference"):
+        rel_path = rgb_path.relative_to(input)
+        out_dir = output / rel_path.parent
+        name = rgb_path.stem.replace("_rgb", "")
+
+        # Skip if all outputs already exist
+        if not force and _infer_outputs_exist(out_dir, name):
+            skipped += 1
+            continue
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        # Load and process image
+        image = fauna.load_image(rgb_path)
+
+        # Run inference (once)
+        outputs = fauna.infer(image)
+
+        # Save mesh, pose, render
+        fauna.save_mesh_obj(outputs["shape"], out_dir / f"{name}_mesh.obj")
+        fauna.save_pose(outputs["pose"], out_dir / f"{name}_pose.txt")
+        renders = fauna.render(outputs, ["shaded"])
+        fauna.save_render(renders["shaded"], out_dir / f"{name}_render.png")
+
+        # Extract and save UV texture
+        uv_outputs = extract_uv_texture(
+            image.squeeze(1),
+            outputs,
+            fauna.ctx,
+            uv_resolution=(uv_size, uv_size),
+        )
+        save_uv_texture(uv_outputs["uv_texture"], out_dir / f"{name}_uv.png")
+        save_visibility_mask(uv_outputs["visibility"], out_dir / f"{name}_vis.png")
+
+    processed = len(rgb_files) - skipped
+    if skipped > 0:
+        typer.echo(f"Skipped {skipped}, processed {processed}")
+    typer.echo(f"Saved outputs to {output}")
+
+
 @app.command()
 def stitch(
     input: Path = typer.Option(
@@ -260,6 +346,7 @@ def pipeline(
 
 # Create standalone apps for each command (for entry points)
 prepare_app = typer.Typer()
+infer_app = typer.Typer()
 inference_app = typer.Typer()
 extract_uv_app = typer.Typer()
 stitch_app = typer.Typer()
@@ -276,9 +363,25 @@ def _prepare_main(
         None, help="Comma-separated list of individual IDs to process"
     ),
     min_images: int = typer.Option(1, help="Minimum images per individual"),
+    force: bool = typer.Option(False, help="Re-process even if outputs exist"),
 ):
     """Prepare dataset for Fauna inference."""
-    prepare(dataset, root, output, size, individuals, min_images)
+    prepare(dataset, root, output, size, individuals, min_images, force)
+
+
+@infer_app.command()
+def _infer_main(
+    input: Path = typer.Option(Path("artifacts/prepared"), help="Input directory"),
+    output: Path = typer.Option(
+        Path("artifacts/fauna_outputs"), help="Output directory"
+    ),
+    checkpoint: Optional[Path] = typer.Option(None, help="Fauna checkpoint path"),
+    config: Optional[Path] = typer.Option(None, help="Fauna config path"),
+    uv_size: int = typer.Option(512, help="UV texture resolution"),
+    force: bool = typer.Option(False, help="Re-process even if outputs exist"),
+):
+    """Run Fauna inference and UV extraction in a single pass."""
+    infer(input, output, checkpoint, config, uv_size, force)
 
 
 @inference_app.command()
@@ -332,6 +435,11 @@ def _pipeline_main(
 def prepare_cli():
     """Entry point for lynx-prepare."""
     prepare_app()
+
+
+def infer_cli():
+    """Entry point for lynx-infer."""
+    infer_app()
 
 
 def inference_cli():
