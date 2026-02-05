@@ -31,6 +31,9 @@ echo ""
 # Setup paths
 scratch_dir=$(realpath ~/scratch/animalclef-2026)
 repo_dir=$(pwd)
+# Repo root is 4 levels up from experiment dir
+repo_root=$(realpath ../../../../)
+fauna_checkpoint="${repo_root}/vendor/3DAnimals/results/fauna/pretrained_fauna/pretrained_fauna.pth"
 
 # Install venv to TMPDIR (NVMe) for fast I/O during job
 export UV_PROJECT_ENVIRONMENT="${TMPDIR}/.venv"
@@ -75,7 +78,8 @@ echo ""
 echo "=== Stage 2: Fauna Inference + UV Extraction ==="
 uv run lynx-infer \
     --input artifacts/prepared/ \
-    --output artifacts/fauna_outputs/
+    --output artifacts/fauna_outputs/ \
+    --checkpoint "${fauna_checkpoint}"
 
 echo ""
 echo "=== Phase 1 Complete ==="
