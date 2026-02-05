@@ -1,5 +1,5 @@
 ---
-description: "Analyze a user experiment run in users/[user]/experiments."
+description: "Analyze a user experiment run in users/[user]/wildfusion_baseline/experiments."
 ---
 
 Experiment directory: $ARGUMENTS

@@ -42,7 +42,7 @@ id2 = add_text_prompt(datapoint1, "laptop")
 please 
 ## Impact
 - Affected specs: wildfusion-baseline
-- Affected code: `users/evan/src/wildfusion_baseline/cli/`, `users/evan/src/wildfusion_baseline/tasks/`, `users/evan/src/wildfusion_baseline/image_dataset.py`, `users/evan/tools/`
+- Affected code: `users/evan/wildfusion_baseline/cli/`, `users/evan/wildfusion_baseline/tasks/`, `users/evan/wildfusion_baseline/image_dataset.py`, `users/evan/tools/`
 - Data/outputs: new mask cache directory under `processed/<dataset_slug>/masks/sam3/<mask_prompt>/`
 
 ## References

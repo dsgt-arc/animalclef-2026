@@ -13,5 +13,5 @@ The WildFusion baseline currently references the standalone Giraffes dataset, bu
 ## Impact
 
 - Affected specs: wildfusion-baseline
-- Affected code: `users/evan/src/wildfusion_baseline/dataset_registry.py`, `users/evan/src/wildfusion_baseline/cli/*.py`, `users/evan/src/wildfusion_baseline/__main__.py`
+- Affected code: `users/evan/wildfusion_baseline/dataset_registry.py`, `users/evan/wildfusion_baseline/cli/*.py`, `users/evan/wildfusion_baseline/__main__.py`
 - Affected docs/templates: `users/evan/README.md`, `users/evan/wildfusion-baseline-checklist.md`, `users/evan/experiments/000-template/*`
