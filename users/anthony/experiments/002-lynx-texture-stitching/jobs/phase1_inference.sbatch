@@ -6,6 +6,7 @@
 #SBATCH -p gpu-rtx6000
 #SBATCH -t360 -qembers
 #SBATCH --output=logs/phase1-%j.out
+#SBATCH --dependency=singleton
 
 # Usage: sbatch jobs/phase1_inference.sbatch
 #

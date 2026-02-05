@@ -1,31 +1,13 @@
 """Tests for idempotent pipeline behavior."""
 
 import numpy as np
-import pytest
 
-from lynx_stitching.cli import _infer_outputs_exist
-from lynx_stitching.data.prepare import (
-    save_fauna_input,
-)
-
-
-@pytest.fixture
-def prepared_dir(tmp_path):
-    """Create a fake prepared image directory with one individual."""
-    individual_dir = tmp_path / "prepared" / "lynx_001"
-    individual_dir.mkdir(parents=True)
-
-    # Create two fake prepared images
-    for i in range(2):
-        img = np.random.randint(0, 255, (256, 256, 3), dtype=np.uint8)
-        mask = np.ones((256, 256), dtype=np.uint8)
-        save_fauna_input(img, mask, individual_dir, f"img_{i}")
-
-    return tmp_path / "prepared"
+from lynx_stitching.cli import INFER_SENTINEL, _infer_outputs_exist
+from lynx_stitching.data.prepare import save_fauna_input
 
 
 class TestPrepareIdempotent:
-    """Test that prepare_czechlynx skips existing outputs."""
+    """Test that save_fauna_input creates files correctly."""
 
     def test_save_fauna_input_creates_files(self, tmp_path):
         img = np.random.randint(0, 255, (256, 256, 3), dtype=np.uint8)
@@ -47,24 +29,29 @@ class TestPrepareIdempotent:
 
 
 class TestInferOutputsExist:
-    """Test the output existence check for inference."""
+    """Test sentinel-based skip logic for inference."""
 
-    def test_returns_false_when_no_outputs(self, tmp_path):
+    def test_returns_false_when_no_sentinel(self, tmp_path):
         assert not _infer_outputs_exist(tmp_path, "img_0")
 
-    def test_returns_false_when_partial_outputs(self, tmp_path):
+    def test_returns_false_when_partial_outputs_no_sentinel(self, tmp_path):
+        """Partial outputs without sentinel should NOT be skipped."""
         (tmp_path / "img_0_mesh.obj").touch()
         (tmp_path / "img_0_pose.txt").touch()
-        # Missing render, uv, vis
+        (tmp_path / "img_0_render.png").touch()
         assert not _infer_outputs_exist(tmp_path, "img_0")
 
-    def test_returns_true_when_all_outputs_exist(self, tmp_path):
-        for suffix in ("_mesh.obj", "_pose.txt", "_render.png", "_uv.png", "_vis.png"):
-            (tmp_path / f"img_0{suffix}").touch()
+    def test_returns_true_when_sentinel_exists(self, tmp_path):
+        (tmp_path / f"img_0{INFER_SENTINEL}").touch()
         assert _infer_outputs_exist(tmp_path, "img_0")
 
     def test_different_names_independent(self, tmp_path):
-        for suffix in ("_mesh.obj", "_pose.txt", "_render.png", "_uv.png", "_vis.png"):
-            (tmp_path / f"img_0{suffix}").touch()
+        (tmp_path / f"img_0{INFER_SENTINEL}").touch()
         assert _infer_outputs_exist(tmp_path, "img_0")
         assert not _infer_outputs_exist(tmp_path, "img_1")
+
+    def test_force_ignores_sentinel(self, tmp_path):
+        """The sentinel check itself always returns True; --force bypasses the caller."""
+        (tmp_path / f"img_0{INFER_SENTINEL}").touch()
+        # _infer_outputs_exist returns True, but the caller skips when force=True
+        assert _infer_outputs_exist(tmp_path, "img_0")

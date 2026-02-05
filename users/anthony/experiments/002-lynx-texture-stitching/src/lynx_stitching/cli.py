@@ -46,7 +46,7 @@ def prepare(
         typer.echo(f"  {identity}: {len(images)} images")
 
 
-@app.command()
+@app.command(deprecated=True)
 def inference(
     input: Path = typer.Option(
         Path("artifacts/prepared"), help="Input directory with prepared images"
@@ -57,7 +57,10 @@ def inference(
     checkpoint: Optional[Path] = typer.Option(None, help="Fauna checkpoint path"),
     config: Optional[Path] = typer.Option(None, help="Fauna config path"),
 ):
-    """Run Fauna inference on prepared images."""
+    """Run Fauna inference on prepared images. Use 'infer' instead."""
+    import warnings
+
+    warnings.warn("lynx-inference is deprecated, use lynx-infer instead", stacklevel=1)
     from tqdm import tqdm
 
     from .inference import FaunaInference
@@ -101,7 +104,7 @@ def inference(
     typer.echo(f"Saved outputs to {output}")
 
 
-@app.command()
+@app.command(deprecated=True)
 def extract_uv(
     input: Path = typer.Option(
         Path("artifacts/prepared"), help="Input directory with prepared images"
@@ -113,7 +116,10 @@ def extract_uv(
     checkpoint: Optional[Path] = typer.Option(None, help="Fauna checkpoint path"),
     uv_size: int = typer.Option(512, help="UV texture resolution"),
 ):
-    """Extract UV textures from Fauna outputs."""
+    """Extract UV textures from Fauna outputs. Use 'infer' instead."""
+    import warnings
+
+    warnings.warn("lynx-extract-uv is deprecated, use lynx-infer instead", stacklevel=1)
     from tqdm import tqdm
 
     from .inference import FaunaInference, extract_uv_texture
@@ -158,12 +164,12 @@ def extract_uv(
     typer.echo(f"Saved UV textures to {output}")
 
 
-INFER_OUTPUTS = ("_mesh.obj", "_pose.txt", "_render.png", "_uv.png", "_vis.png")
+INFER_SENTINEL = "_done"
 
 
 def _infer_outputs_exist(out_dir: Path, name: str) -> bool:
-    """Check if all inference output files exist for an image."""
-    return all((out_dir / f"{name}{suffix}").exists() for suffix in INFER_OUTPUTS)
+    """Check if inference is complete for an image (sentinel file exists)."""
+    return (out_dir / f"{name}{INFER_SENTINEL}").exists()
 
 
 @app.command()
@@ -235,6 +241,9 @@ def infer(
         )
         save_uv_texture(uv_outputs["uv_texture"], out_dir / f"{name}_uv.png")
         save_visibility_mask(uv_outputs["visibility"], out_dir / f"{name}_vis.png")
+
+        # Sentinel: written last to mark this image as fully processed
+        (out_dir / f"{name}{INFER_SENTINEL}").touch()
 
     processed = len(rgb_files) - skipped
     if skipped > 0:

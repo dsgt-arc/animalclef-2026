@@ -43,7 +43,7 @@ def resize_image(
         mode=interpolation,
         align_corners=False if interpolation != "nearest" else None,
     )
-    return resized.squeeze(0).permute(1, 2, 0).numpy().astype(np.uint8)
+    return resized.squeeze(0).permute(1, 2, 0).numpy().clip(0, 255).astype(np.uint8)
 
 
 def resize_mask(mask: np.ndarray, size: int = 256) -> np.ndarray:
@@ -217,10 +217,9 @@ def prepare_czechlynx(
         individual_dir = output_dir / identity
         name = f"img_{image_id}"
 
-        # Skip if outputs already exist
-        rgb_out = individual_dir / f"{name}_rgb.png"
-        mask_out = individual_dir / f"{name}_mask.png"
-        if not force and rgb_out.exists() and mask_out.exists():
+        # Skip if sentinel exists (image fully prepared)
+        sentinel = individual_dir / f"{name}_done"
+        if not force and sentinel.exists():
             skipped += 1
             if identity not in prepared:
                 prepared[identity] = []
@@ -247,6 +246,9 @@ def prepare_czechlynx(
 
         # Save
         save_fauna_input(resized_image, resized_mask, individual_dir, name)
+
+        # Sentinel: written last to mark this image as fully prepared
+        sentinel.touch()
 
         # Track
         if identity not in prepared:
