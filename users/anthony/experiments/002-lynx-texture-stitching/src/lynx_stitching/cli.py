@@ -187,18 +187,27 @@ def infer(
     num_shards: Optional[int] = typer.Option(None, help="Total number of shards"),
     force: bool = typer.Option(False, help="Re-process even if outputs exist"),
     dense: bool = typer.Option(
-        False, help="Use dense cylindrical UV extraction (vs sparse DMTet atlas)"
+        False, help="Use dense cylindrical UV extraction (MLP only)"
+    ),
+    hybrid: bool = typer.Option(
+        False,
+        help="Use hybrid UV extraction (real pixels in cylindrical UV + MLP fallback)",
     ),
     save_mesh: bool = typer.Option(
         False, help="Save mesh OBJ files (useful for debugging, skipped by default)"
     ),
 ):
     """Run Fauna inference and UV extraction in a single pass."""
+    if dense and hybrid:
+        typer.echo("--dense and --hybrid are mutually exclusive", err=True)
+        raise typer.Exit(1)
+
     from tqdm import tqdm
 
     from .inference import FaunaInference, extract_uv_texture
     from .inference.uv_extract import (
         extract_dense_uv_texture,
+        extract_hybrid_uv_texture,
         save_uv_texture,
         save_visibility_mask,
     )
@@ -265,7 +274,16 @@ def infer(
             fauna.save_mesh_obj(outputs["shape"], out_dir / f"{name}_mesh.obj")
 
         # Extract and save UV texture
-        if dense:
+        if hybrid:
+            uv_outputs = extract_hybrid_uv_texture(
+                image.squeeze(1),
+                outputs,
+                fauna.ctx,
+                uv_resolution=(uv_size, uv_size),
+            )
+            save_uv_texture(uv_outputs["uv_texture"], out_dir / f"{name}_uv.png")
+            save_visibility_mask(uv_outputs["visibility"], out_dir / f"{name}_vis.png")
+        elif dense:
             uv_outputs = extract_dense_uv_texture(
                 outputs,
                 uv_resolution=(uv_size, uv_size),
@@ -431,7 +449,11 @@ def _infer_main(
     num_shards: Optional[int] = typer.Option(None, help="Total number of shards"),
     force: bool = typer.Option(False, help="Re-process even if outputs exist"),
     dense: bool = typer.Option(
-        False, help="Use dense cylindrical UV extraction (vs sparse DMTet atlas)"
+        False, help="Use dense cylindrical UV extraction (MLP only)"
+    ),
+    hybrid: bool = typer.Option(
+        False,
+        help="Use hybrid UV extraction (real pixels in cylindrical UV + MLP fallback)",
     ),
     save_mesh: bool = typer.Option(
         False, help="Save mesh OBJ files (useful for debugging, skipped by default)"
@@ -448,6 +470,7 @@ def _infer_main(
         num_shards,
         force,
         dense,
+        hybrid,
         save_mesh,
     )
 

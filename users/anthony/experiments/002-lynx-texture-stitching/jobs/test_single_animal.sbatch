@@ -94,6 +94,28 @@ uv run lynx-infer \
     --dense \
     --force
 
+# Stage 2c: Hybrid UV extraction (real pixels in cylindrical UV + MLP fallback)
+echo ""
+echo "=== Stage 2c: Hybrid UV Extraction (real pixels + MLP) ==="
+uv run lynx-infer \
+    --input "artifacts/prepared/${INDIVIDUAL}/" \
+    --output "artifacts/fauna_outputs_hybrid/${INDIVIDUAL}/" \
+    --checkpoint "${fauna_checkpoint}" \
+    --hybrid \
+    --force
+
+# Stage 3: Composite + multiview render (multiple blend strategies)
+for blend in sharpest median mean; do
+    echo ""
+    echo "=== Stage 3: Multiview Render (${blend}) ==="
+    uv run python scripts/render_multiview.py \
+        --hybrid-dir "artifacts/fauna_outputs_hybrid/${INDIVIDUAL}/" \
+        --prepared-dir "artifacts/prepared/${INDIVIDUAL}/" \
+        --checkpoint "${fauna_checkpoint}" \
+        --output "artifacts/fauna_outputs_hybrid/${INDIVIDUAL}/MULTIVIEW_${blend}.png" \
+        --blend "${blend}"
+done
+
 echo ""
 echo "=== Test Complete ==="
 date
@@ -103,12 +125,21 @@ echo "Outputs:"
 echo "  - Prepared images: artifacts/prepared/${INDIVIDUAL}/"
 echo "  - Sparse UV outputs: artifacts/fauna_outputs_sparse/${INDIVIDUAL}/"
 echo "  - Dense UV outputs: artifacts/fauna_outputs_dense/${INDIVIDUAL}/"
+echo "  - Hybrid UV outputs: artifacts/fauna_outputs_hybrid/${INDIVIDUAL}/"
+echo "  - Multiview renders: artifacts/fauna_outputs_hybrid/${INDIVIDUAL}/MULTIVIEW_*.png"
 
-# Count files for both modes
-for mode in sparse dense; do
+# Count files for all modes
+for mode in sparse dense hybrid; do
     out_dir="artifacts/fauna_outputs_${mode}/${INDIVIDUAL}"
     n_uv=$(find "${out_dir}/" -name "*_uv.png" 2>/dev/null | wc -l)
     echo ""
     echo "${mode} UV textures: ${n_uv}"
     ls -lh "${out_dir}/"*_uv.png 2>/dev/null | head -3 || true
 done
+echo ""
+echo ""
+echo "Multiview renders:"
+ls -lh "artifacts/fauna_outputs_hybrid/${INDIVIDUAL}/MULTIVIEW_"*.png 2>/dev/null || echo "  (not found)"
+echo ""
+echo "Composites:"
+ls -lh "artifacts/fauna_outputs_hybrid/${INDIVIDUAL}/COMPOSITE_"*.png 2>/dev/null || echo "  (not found)"

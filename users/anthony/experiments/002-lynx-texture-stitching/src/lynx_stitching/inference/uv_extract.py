@@ -56,6 +56,41 @@ def render_uv_positions(
     return gb_pos, mask
 
 
+def positions_to_cylindrical_uv(
+    positions: torch.Tensor,
+    v_min: torch.Tensor,
+    v_max: torch.Tensor,
+) -> torch.Tensor:
+    """Map 3D positions to cylindrical UV coordinates.
+
+    Inverse of the cylindrical projection used in extract_dense_uv_texture():
+        theta = atan2(z - center_z, x - center_x)
+        u = (theta / 2π) mod 1
+        v = clamp((y - y_min) / extent_y, 0, 1)
+
+    Args:
+        positions: 3D positions [N, 3] (x, y, z).
+        v_min: Mesh bounding box minimum [3].
+        v_max: Mesh bounding box maximum [3].
+
+    Returns:
+        UV coordinates [N, 2] in [0, 1].
+    """
+    center = (v_min + v_max) / 2
+    extent_y = v_max[1] - v_min[1]
+
+    # Angle around Y axis
+    theta = torch.atan2(
+        positions[:, 2] - center[2],
+        positions[:, 0] - center[0],
+    )  # [-π, π]
+
+    u = (theta / (2 * math.pi)) % 1.0
+    v = ((positions[:, 1] - v_min[1]) / (extent_y + 1e-8)).clamp(0, 1)
+
+    return torch.stack([u, v], dim=-1)  # [N, 2]
+
+
 def project_image_to_uv(
     image: torch.Tensor,
     mesh,
@@ -216,6 +251,155 @@ def extract_uv_texture(
         "visibility": visibility,
         "uv_positions": uv_positions,
         "uv_mask": uv_mask,
+        "face_ids": face_ids,
+    }
+
+
+def extract_hybrid_uv_texture(
+    image: torch.Tensor,
+    outputs: dict[str, Any],
+    ctx,
+    uv_resolution: tuple[int, int] = (512, 512),
+    use_mlp_fallback: bool = True,
+) -> dict[str, torch.Tensor]:
+    """Extract UV texture by projecting real image pixels into cylindrical UV space.
+
+    Unlike extract_uv_texture() which maps to DMTet's fragmented atlas, this
+    projects visible screen pixels into a dense cylindrical UV layout, giving
+    real photo colors in a continuous coordinate system. Non-visible regions
+    are filled with MLP predictions (same as extract_dense_uv_texture).
+
+    Algorithm:
+        1. Screen-space rasterize mesh → face_ids per pixel
+        2. Interpolate 3D positions at each visible screen pixel
+        3. Map 3D positions → cylindrical UV via positions_to_cylindrical_uv()
+        4. Scatter image colors to cylindrical UV texture
+        5. MLP fallback for non-visible regions
+
+    Args:
+        image: Source image [1, 3, H, W].
+        outputs: Fauna inference outputs.
+        ctx: nvdiffrast CUDA context.
+        uv_resolution: UV texture resolution (H, W).
+        use_mlp_fallback: Whether to fill non-visible regions with MLP.
+
+    Returns:
+        Dictionary containing:
+            - uv_texture: Hybrid UV texture [1, H, W, 3]
+            - visibility: Per-pixel visibility from real pixels [1, H, W, 1]
+            - face_ids: Face IDs at screen pixels [1, H, W]
+    """
+    import nvdiffrast.torch as dr
+
+    mesh = outputs["shape"]
+    mvp = outputs["mvp"]
+    device = image.device
+
+    _, _, img_h, img_w = image.shape
+    uv_h, uv_w = uv_resolution
+
+    # --- Mesh bounding box (needed for cylindrical mapping) ---
+    v_pos = mesh.v_pos[0]  # [V, 3]
+    v_min = v_pos.min(dim=0)[0]
+    v_max = v_pos.max(dim=0)[0]
+
+    # --- 1. Screen-space rasterization ---
+    ones = torch.ones_like(mesh.v_pos[..., :1])
+    v_pos_h = torch.cat([mesh.v_pos, ones], dim=-1)
+    v_clip = torch.bmm(v_pos_h, mvp.transpose(-1, -2)).float()
+
+    rast, _ = dr.rasterize(ctx, v_clip, mesh.t_pos_idx[0].int(), (img_h, img_w))
+    face_ids = rast[..., -1]  # [1, H, W]
+
+    # --- 2. Interpolate 3D positions at visible screen pixels ---
+    pos_interp, _ = dr.interpolate(
+        mesh.v_pos.contiguous(), rast, mesh.t_pos_idx[0].int()
+    )  # [1, H, W, 3]
+
+    visible = face_ids > 0  # [1, H, W]
+
+    # --- 3-4. Map visible positions → cylindrical UV, scatter image colors ---
+    uv_texture = torch.zeros(1, uv_h, uv_w, 3, device=device)
+    uv_counts = torch.zeros(1, uv_h, uv_w, 1, device=device)
+
+    if visible.any():
+        # 3D positions of visible pixels
+        visible_pos = pos_interp[visible]  # [N, 3]
+
+        # Map to cylindrical UV
+        cyl_uv = positions_to_cylindrical_uv(visible_pos, v_min, v_max)  # [N, 2]
+
+        # Convert UV to pixel indices
+        u_px = (cyl_uv[:, 0] * uv_w).long().clamp(0, uv_w - 1)
+        v_px = (cyl_uv[:, 1] * uv_h).long().clamp(0, uv_h - 1)
+
+        # Sample source image at visible screen pixels
+        y_coords, x_coords = torch.where(visible[0])
+        colors = image[0, :, y_coords, x_coords].T  # [N, 3]
+
+        # Scatter to UV texture (vectorized)
+        flat_idx = v_px * uv_w + u_px
+        uv_texture_flat = uv_texture.view(1, -1, 3)
+        uv_counts_flat = uv_counts.view(1, -1, 1)
+        idx_3 = flat_idx.unsqueeze(0).unsqueeze(-1).expand(1, -1, 3)
+        idx_1 = flat_idx.unsqueeze(0).unsqueeze(-1).expand(1, -1, 1)
+        uv_texture_flat.scatter_add_(1, idx_3, colors.unsqueeze(0))
+        uv_counts_flat.scatter_add_(
+            1, idx_1, torch.ones_like(idx_1, dtype=uv_counts.dtype)
+        )
+
+    # Average where multiple pixels map to same UV location
+    uv_texture = uv_texture / (uv_counts + 1e-8)
+    visibility = (uv_counts > 0).float()
+
+    # --- 5. MLP fallback for non-visible regions ---
+    if use_mlp_fallback and outputs.get("texture_pred") is not None:
+        texture_pred = outputs["texture_pred"]
+        im_features = outputs.get("im_features")
+
+        # Use same cylindrical projection + KNN as extract_dense_uv_texture
+        u = torch.linspace(0, 1, uv_w, device=device)
+        v = torch.linspace(0, 1, uv_h, device=device)
+        uu, vv = torch.meshgrid(u, v, indexing="xy")
+
+        center = (v_min + v_max) / 2
+        extent = v_max - v_min
+        radius = max(extent[0].item(), extent[2].item()) * 0.6
+
+        theta = uu * 2 * math.pi
+        cylinder_x = center[0] + radius * torch.cos(theta)
+        cylinder_z = center[2] + radius * torch.sin(theta)
+        cylinder_y = v_min[1] + vv * extent[1]
+        cylinder_pts = torch.stack([cylinder_x, cylinder_y, cylinder_z], dim=-1)
+        cylinder_flat = cylinder_pts.reshape(-1, 3)
+
+        # KNN to mesh vertices
+        chunk_size = 1024
+        n_pixels = cylinder_flat.shape[0]
+        nearest_idx = torch.zeros(n_pixels, dtype=torch.long, device=device)
+        for i in range(0, n_pixels, chunk_size):
+            end = min(i + chunk_size, n_pixels)
+            dists = torch.cdist(cylinder_flat[i:end], v_pos)
+            nearest_idx[i:end] = dists.argmin(dim=1)
+
+        surface_pts = v_pos[nearest_idx].reshape(1, -1, 3)
+
+        # Only sample MLP at non-visible UV pixels
+        missing = (visibility < 0.5).view(-1)  # [H*W]
+        if missing.any():
+            missing_pts = surface_pts[0, missing].unsqueeze(0)  # [1, M, 3]
+            with torch.no_grad():
+                mlp_colors = texture_pred.sample(missing_pts, feat=im_features)
+            kd = mlp_colors[0, :, :3]  # [M, 3]
+
+            # Fill missing pixels
+            uv_flat = uv_texture.view(-1, 3)
+            uv_flat[missing] = kd
+            uv_texture = uv_flat.view(1, uv_h, uv_w, 3)
+
+    return {
+        "uv_texture": uv_texture,
+        "visibility": visibility,
         "face_ids": face_ids,
     }
 
