@@ -1,5 +1,6 @@
 """UV texture extraction from Fauna outputs."""
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -196,9 +197,12 @@ def extract_uv_texture(
             texture_pred = outputs["texture_pred"]
             im_features = outputs.get("im_features")
 
-            # Sample MLP at missing positions
+            # Sample MLP at missing positions (no_grad to avoid gradient accumulation)
             missing_pos = uv_positions[missing]  # [N, 3]
-            mlp_colors = texture_pred.sample(missing_pos.unsqueeze(0), feat=im_features)
+            with torch.no_grad():
+                mlp_colors = texture_pred.sample(
+                    missing_pos.unsqueeze(0), feat=im_features
+                )
 
             # mlp_colors is [B, N, C] where C includes kd (3), ks (3), normal (3)
             # We want just the diffuse color (first 3 channels)
@@ -252,3 +256,106 @@ def save_visibility_mask(
     mask = (mask * 255).astype(np.uint8)
 
     Image.fromarray(mask).save(output_path)
+
+
+def extract_dense_uv_texture(
+    outputs: dict[str, Any],
+    uv_resolution: tuple[int, int] = (512, 512),
+) -> dict[str, torch.Tensor]:
+    """Extract dense UV texture using cylindrical projection + MLP sampling.
+
+    This creates a dense UV layout by:
+    1. Mapping UV coords to cylindrical 3D coordinates around the mesh
+    2. Finding nearest mesh surface points (via KNN to vertices)
+    3. Sampling texture MLP at those positions
+
+    Unlike extract_uv_texture() which uses DMTet's sparse atlas, this produces
+    a fully dense texture suitable for visualization and stitching.
+
+    Args:
+        outputs: Fauna inference outputs containing shape, texture_pred, im_features.
+        uv_resolution: UV texture resolution (H, W).
+
+    Returns:
+        Dictionary containing:
+            - uv_texture: Dense UV texture [1, H, W, 3]
+            - uv_mask: Valid pixel mask [1, H, W, 1]
+            - surface_points: 3D positions sampled [1, H, W, 3]
+    """
+    mesh = outputs["shape"]
+    texture_pred = outputs["texture_pred"]
+    im_features = outputs.get("im_features")
+
+    device = mesh.v_pos.device
+    uv_h, uv_w = uv_resolution
+
+    # Create dense UV grid
+    u = torch.linspace(0, 1, uv_w, device=device)
+    v = torch.linspace(0, 1, uv_h, device=device)
+    uu, vv = torch.meshgrid(u, v, indexing="xy")  # [H, W] each
+
+    # Get mesh bounding box
+    v_pos = mesh.v_pos[0]  # [V, 3]
+    v_min = v_pos.min(dim=0)[0]  # [3]
+    v_max = v_pos.max(dim=0)[0]  # [3]
+    center = (v_min + v_max) / 2  # [3]
+    extent = v_max - v_min  # [3]
+
+    # Cylindrical projection: UV -> 3D cylinder around mesh
+    # u = angle around Y axis (0 to 2π), v = height along Y axis
+    theta = uu * 2 * math.pi  # [H, W], angle in radians
+
+    # Cylinder radius: slightly larger than mesh extent in XZ plane
+    radius = max(extent[0].item(), extent[2].item()) * 0.6
+
+    # 3D points on cylinder surface
+    cylinder_x = center[0] + radius * torch.cos(theta)  # [H, W]
+    cylinder_z = center[2] + radius * torch.sin(theta)  # [H, W]
+    cylinder_y = v_min[1] + vv * extent[1]  # [H, W]
+
+    cylinder_pts = torch.stack(
+        [cylinder_x, cylinder_y, cylinder_z], dim=-1
+    )  # [H, W, 3]
+
+    # Project cylinder points to nearest mesh vertex (simple KNN)
+    # Reshape for distance computation
+    cylinder_flat = cylinder_pts.reshape(-1, 3)  # [H*W, 3]
+
+    # Compute distances to all vertices (memory-efficient chunked approach)
+    chunk_size = 1024  # Process in chunks to avoid OOM
+    n_pixels = cylinder_flat.shape[0]
+
+    nearest_idx = torch.zeros(n_pixels, dtype=torch.long, device=device)
+
+    for i in range(0, n_pixels, chunk_size):
+        end = min(i + chunk_size, n_pixels)
+        chunk = cylinder_flat[i:end]  # [chunk, 3]
+
+        # Compute squared distances: [chunk, V]
+        dists = torch.cdist(chunk, v_pos)  # [chunk, V]
+
+        # Find nearest vertex for each pixel in chunk
+        nearest_idx[i:end] = dists.argmin(dim=1)
+
+    # Get surface points (nearest mesh vertices)
+    surface_pts = v_pos[nearest_idx]  # [H*W, 3]
+    surface_pts = surface_pts.reshape(uv_h, uv_w, 3)  # [H, W, 3]
+
+    # Sample MLP at surface points (no_grad to avoid gradient accumulation)
+    # texture_pred.sample expects [B, N, 3] and returns [B, N, C]
+    surface_flat = surface_pts.reshape(1, -1, 3)  # [1, H*W, 3]
+    with torch.no_grad():
+        mlp_colors = texture_pred.sample(surface_flat, feat=im_features)  # [1, H*W, C]
+
+    # Extract diffuse color (first 3 channels)
+    kd = mlp_colors[0, :, :3]  # [H*W, 3]
+    kd = kd.reshape(uv_h, uv_w, 3)  # [H, W, 3]
+
+    # All pixels are valid in dense extraction
+    uv_mask = torch.ones(1, uv_h, uv_w, 1, device=device)
+
+    return {
+        "uv_texture": kd.unsqueeze(0),  # [1, H, W, 3]
+        "uv_mask": uv_mask,  # [1, H, W, 1]
+        "surface_points": surface_pts.unsqueeze(0),  # [1, H, W, 3]
+    }

@@ -186,12 +186,22 @@ def infer(
     shard: Optional[int] = typer.Option(None, help="Shard index (0-based)"),
     num_shards: Optional[int] = typer.Option(None, help="Total number of shards"),
     force: bool = typer.Option(False, help="Re-process even if outputs exist"),
+    dense: bool = typer.Option(
+        False, help="Use dense cylindrical UV extraction (vs sparse DMTet atlas)"
+    ),
+    save_mesh: bool = typer.Option(
+        False, help="Save mesh OBJ files (useful for debugging, skipped by default)"
+    ),
 ):
     """Run Fauna inference and UV extraction in a single pass."""
     from tqdm import tqdm
 
     from .inference import FaunaInference, extract_uv_texture
-    from .inference.uv_extract import save_uv_texture, save_visibility_mask
+    from .inference.uv_extract import (
+        extract_dense_uv_texture,
+        save_uv_texture,
+        save_visibility_mask,
+    )
 
     if checkpoint is None:
         checkpoint = Path(
@@ -247,20 +257,30 @@ def infer(
         # Run inference (once)
         outputs = fauna.infer(image)
 
-        # Save pose, render (mesh save skipped — only needed in-memory for UV extraction)
+        # Save pose, render, and optionally mesh
         fauna.save_pose(outputs["pose"], out_dir / f"{name}_pose.txt")
         renders = fauna.render(outputs, ["shaded"])
         fauna.save_render(renders["shaded"], out_dir / f"{name}_render.png")
+        if save_mesh:
+            fauna.save_mesh_obj(outputs["shape"], out_dir / f"{name}_mesh.obj")
 
         # Extract and save UV texture
-        uv_outputs = extract_uv_texture(
-            image.squeeze(1),
-            outputs,
-            fauna.ctx,
-            uv_resolution=(uv_size, uv_size),
-        )
-        save_uv_texture(uv_outputs["uv_texture"], out_dir / f"{name}_uv.png")
-        save_visibility_mask(uv_outputs["visibility"], out_dir / f"{name}_vis.png")
+        if dense:
+            uv_outputs = extract_dense_uv_texture(
+                outputs,
+                uv_resolution=(uv_size, uv_size),
+            )
+            save_uv_texture(uv_outputs["uv_texture"], out_dir / f"{name}_uv.png")
+            save_visibility_mask(uv_outputs["uv_mask"], out_dir / f"{name}_vis.png")
+        else:
+            uv_outputs = extract_uv_texture(
+                image.squeeze(1),
+                outputs,
+                fauna.ctx,
+                uv_resolution=(uv_size, uv_size),
+            )
+            save_uv_texture(uv_outputs["uv_texture"], out_dir / f"{name}_uv.png")
+            save_visibility_mask(uv_outputs["visibility"], out_dir / f"{name}_vis.png")
 
         # Sentinel: written last to mark this image as fully processed
         (out_dir / f"{name}{INFER_SENTINEL}").touch()
@@ -410,9 +430,26 @@ def _infer_main(
     shard: Optional[int] = typer.Option(None, help="Shard index (0-based)"),
     num_shards: Optional[int] = typer.Option(None, help="Total number of shards"),
     force: bool = typer.Option(False, help="Re-process even if outputs exist"),
+    dense: bool = typer.Option(
+        False, help="Use dense cylindrical UV extraction (vs sparse DMTet atlas)"
+    ),
+    save_mesh: bool = typer.Option(
+        False, help="Save mesh OBJ files (useful for debugging, skipped by default)"
+    ),
 ):
     """Run Fauna inference and UV extraction in a single pass."""
-    infer(input, output, checkpoint, config, uv_size, shard, num_shards, force)
+    infer(
+        input,
+        output,
+        checkpoint,
+        config,
+        uv_size,
+        shard,
+        num_shards,
+        force,
+        dense,
+        save_mesh,
+    )
 
 
 @inference_app.command()

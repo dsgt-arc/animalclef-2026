@@ -270,15 +270,22 @@ class FaunaInference:
         shape,
         output_path: str | Path,
         texture_path: str | Path | None = None,
+        compress: bool = True,
     ):
-        """Save mesh to OBJ file.
+        """Save mesh to OBJ file (optionally gzip compressed).
 
         Args:
             shape: Mesh from inference outputs.
-            output_path: Path to save OBJ file.
+            output_path: Path to save OBJ file. If compress=True and path doesn't
+                end in .gz, it will be added automatically.
             texture_path: Optional path to save texture image (unused, for API compat).
+            compress: If True, save as gzip-compressed .obj.gz (default: True).
         """
+        import gzip
+
         output_path = Path(output_path)
+        if compress and not output_path.suffix == ".gz":
+            output_path = output_path.with_suffix(output_path.suffix + ".gz")
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         # Extract mesh data (detach from autograd graph)
@@ -293,8 +300,10 @@ class FaunaInference:
             else None
         )
 
-        # Write OBJ file directly
-        with open(output_path, "w") as f:
+        # Write OBJ file (compressed or plain)
+        open_fn = gzip.open if compress else open
+        mode = "wt" if compress else "w"
+        with open_fn(output_path, mode) as f:
             # Write vertices
             for v in v_pos:
                 f.write(f"v {v[0]:.6f} {v[1]:.6f} {v[2]:.6f}\n")
