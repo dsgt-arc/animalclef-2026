@@ -94,8 +94,8 @@ def project_image_to_uv(
     ones = torch.ones_like(v_pos[..., :1])
     v_pos_h = torch.cat([v_pos, ones], dim=-1)  # [B, V, 4]
 
-    # Apply MVP transform
-    v_clip = torch.bmm(v_pos_h, mvp.transpose(-1, -2))  # [B, V, 4]
+    # Apply MVP transform (must be float32 for nvdiffrast)
+    v_clip = torch.bmm(v_pos_h, mvp.transpose(-1, -2)).float()  # [B, V, 4]
 
     # 2. Rasterize in screen space
     rast, _ = dr.rasterize(ctx, v_clip, mesh.t_pos_idx[0].int(), image_resolution)

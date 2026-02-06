@@ -74,11 +74,19 @@ uv run lynx-prepare \
     --size 256 \
     --individuals "${INDIVIDUAL}"
 
-# Stage 2: Dense UV extraction
+# Stage 2a: Sparse UV extraction (image pixel projection via screen-space rasterization)
 # Use individual subdirectory as input to only process this animal
-# Note: --save-mesh disabled because DMTet meshes are huge (~50MB compressed each)
 echo ""
-echo "=== Stage 2: Dense UV Extraction ==="
+echo "=== Stage 2a: Sparse UV Extraction (image pixels) ==="
+uv run lynx-infer \
+    --input "artifacts/prepared/${INDIVIDUAL}/" \
+    --output "artifacts/fauna_outputs_sparse/${INDIVIDUAL}/" \
+    --checkpoint "${fauna_checkpoint}" \
+    --force
+
+# Stage 2b: Dense UV extraction (cylindrical projection + MLP)
+echo ""
+echo "=== Stage 2b: Dense UV Extraction (MLP) ==="
 uv run lynx-infer \
     --input "artifacts/prepared/${INDIVIDUAL}/" \
     --output "artifacts/fauna_outputs_dense/${INDIVIDUAL}/" \
@@ -91,25 +99,16 @@ echo "=== Test Complete ==="
 date
 echo ""
 
-out_dir="artifacts/fauna_outputs_dense/${INDIVIDUAL}"
 echo "Outputs:"
 echo "  - Prepared images: artifacts/prepared/${INDIVIDUAL}/"
-echo "  - Dense UV outputs: ${out_dir}/"
+echo "  - Sparse UV outputs: artifacts/fauna_outputs_sparse/${INDIVIDUAL}/"
+echo "  - Dense UV outputs: artifacts/fauna_outputs_dense/${INDIVIDUAL}/"
 
-# Show sample outputs
-echo ""
-echo "Sample outputs:"
-ls -la "${out_dir}/" 2>/dev/null | head -20 || echo "  (no outputs yet)"
-
-# Count files
-n_uv=$(find "${out_dir}/" -name "*_uv.png" 2>/dev/null | wc -l)
-n_render=$(find "${out_dir}/" -name "*_render.png" 2>/dev/null | wc -l)
-echo ""
-echo "Total UV textures generated: ${n_uv}"
-echo "Total renders generated: ${n_render}"
-
-# Show file sizes
-echo ""
-echo "Sample file sizes:"
-ls -lh "${out_dir}/"*_uv.png 2>/dev/null | head -5 || true
-ls -lh "${out_dir}/"*_render.png 2>/dev/null | head -3 || true
+# Count files for both modes
+for mode in sparse dense; do
+    out_dir="artifacts/fauna_outputs_${mode}/${INDIVIDUAL}"
+    n_uv=$(find "${out_dir}/" -name "*_uv.png" 2>/dev/null | wc -l)
+    echo ""
+    echo "${mode} UV textures: ${n_uv}"
+    ls -lh "${out_dir}/"*_uv.png 2>/dev/null | head -3 || true
+done
