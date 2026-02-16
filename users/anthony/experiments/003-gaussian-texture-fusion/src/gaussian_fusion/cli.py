@@ -54,10 +54,10 @@ def extract_cli(
     # Initialize Fauna (lazy — loads on first use)
     fauna = FaunaInference(checkpoint)
 
-    # Build reference mesh once from first available image.
-    # DMTet produces variable vertex counts per image, so we fix topology
-    # from one reference forward pass and reuse it for all images.
-    ref_mesh = None
+    # Build reference positions once from first available image.
+    # All per-image meshes share the same face topology (DMTet connectivity),
+    # so subdivision produces matching vertex indices across all images.
+    ref_positions = None
 
     for ind_dir in individual_dirs:
         identity = ind_dir.name
@@ -95,26 +95,27 @@ def extract_cli(
             image_256 = fauna.load_image(rgb_path)
             outputs = fauna.infer(image_256)
 
-            # Build reference mesh on first successful inference
-            if ref_mesh is None:
+            # Build reference positions on first successful inference
+            if ref_positions is None:
                 prior = outputs["prior_shape"]
-                ref_mesh = subdivide_mesh(
+                ref_v, ref_f, _ = subdivide_mesh(
                     prior.v_pos[0], prior.t_pos_idx[0], levels=subdivide_levels
                 )
+                ref_positions = ref_v
                 print(
-                    f"  Reference mesh: {ref_mesh[0].shape[0]} vertices, "
-                    f"{ref_mesh[1].shape[0]} faces"
+                    f"  Reference mesh: {ref_positions.shape[0]} vertices, "
+                    f"{ref_f.shape[0]} faces"
                 )
 
             # Load high-res original
             highres_img = load_highres_image(highres_path, device=fauna.device)
 
-            # Extract vertex colors using fixed reference mesh
+            # Extract vertex colors (direct vertex indexing, no NN transfer)
             result = extract_vertex_colors(
                 outputs,
                 highres_img,
                 fauna.ctx,
-                ref_mesh=ref_mesh,
+                ref_positions=ref_positions,
             )
 
             save_vertex_colors(result, npz_path)

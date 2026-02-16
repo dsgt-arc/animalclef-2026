@@ -199,53 +199,33 @@ class VertexColorResult:
     positions: np.ndarray  # [V, 3] vertex positions
 
 
-def _nearest_vertex_map(
-    src_pos: torch.Tensor, dst_pos: torch.Tensor, chunk_size: int = 4096
-) -> torch.Tensor:
-    """For each vertex in dst, find the nearest vertex in src.
-
-    Args:
-        src_pos: [V_src, 3] source vertex positions.
-        dst_pos: [V_dst, 3] destination vertex positions.
-        chunk_size: Process dst in chunks to limit memory.
-
-    Returns:
-        [V_dst] index into src for each dst vertex.
-    """
-    indices = []
-    for i in range(0, dst_pos.shape[0], chunk_size):
-        chunk = dst_pos[i : i + chunk_size]  # [C, 3]
-        dists = torch.cdist(chunk.unsqueeze(0), src_pos.unsqueeze(0))[0]  # [C, V_src]
-        indices.append(dists.argmin(dim=1))
-    return torch.cat(indices)
-
-
 def extract_vertex_colors(
     fauna_outputs: dict,
     highres_image: torch.Tensor,
     ctx,
-    ref_mesh: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
+    ref_positions: torch.Tensor | None = None,
     subdivide_levels: int = 2,
 ) -> VertexColorResult:
     """Extract per-vertex colors from a high-res image via nvdiffrast rasterization.
 
-    Strategy: rasterize using the per-image deformed mesh (good camera alignment),
-    then transfer vertex colors to a fixed reference mesh via nearest-neighbor mapping.
-    This ensures consistent vertex count across all images for merging.
+    Strategy: rasterize using the per-image deformed mesh at full image resolution,
+    scatter pixel colors to vertices weighted by viewing angle. Since all per-image
+    meshes share the same face topology (DMTet connectivity), subdivision produces
+    matching vertex indices — vertex i in any subdivided mesh corresponds to the
+    same topological location. No nearest-neighbor transfer needed.
 
     Args:
         fauna_outputs: Dict from FaunaInference.infer().
         highres_image: Original image [1, 3, H, W] in sRGB [0,1].
         ctx: nvdiffrast CUDA context.
-        ref_mesh: Pre-subdivided reference mesh (v_pos, t_pos_idx, v_nrm) with
-            fixed topology for output. Colors are extracted on the per-image mesh
-            then transferred to ref_mesh vertices via nearest-neighbor.
-            If None, uses per-image mesh directly (output vertex count may vary).
+        ref_positions: Subdivided prior_shape vertex positions [V, 3] for output.
+            Used only for the positions field in VertexColorResult (consistent
+            reference frame). If provided, asserts vertex count matches.
+            If None, uses per-image deformed positions.
         subdivide_levels: Loop subdivision depth (default 2).
 
     Returns:
         VertexColorResult with weighted colors in linear RGB.
-        If ref_mesh is provided, output vertex count matches ref_mesh.
     """
     import nvdiffrast.torch as dr
 
@@ -263,13 +243,19 @@ def extract_vertex_colors(
 
     V_img = v_pos_img.shape[0]
 
-    # Output vertex count: ref_mesh if provided, else per-image
-    if ref_mesh is not None:
-        V_out = ref_mesh[0].shape[0]
-        ref_v_pos = ref_mesh[0]
+    # Topology calibration: vertex count must match reference mesh.
+    # Both share the same DMTet face connectivity, so subdivision is
+    # deterministic and produces identical vertex count.
+    if ref_positions is not None:
+        V_ref = ref_positions.shape[0]
+        if V_img != V_ref:
+            raise ValueError(
+                f"Topology mismatch: per-image subdivided mesh has {V_img} vertices "
+                f"but reference has {V_ref}. Face topology may differ."
+            )
+        out_positions = ref_positions
     else:
-        V_out = V_img
-        ref_v_pos = v_pos_img
+        out_positions = v_pos_img
 
     # 2. Rasterize at original image resolution
     v_pos_h = torch.cat(
@@ -284,9 +270,9 @@ def extract_vertex_colors(
 
     if not visible.any():
         return VertexColorResult(
-            colors=np.zeros((V_out, 3), dtype=np.float32),
-            weights=np.zeros(V_out, dtype=np.float32),
-            positions=ref_v_pos.detach().cpu().numpy(),
+            colors=np.zeros((V_img, 3), dtype=np.float32),
+            weights=np.zeros(V_img, dtype=np.float32),
+            positions=out_positions.detach().cpu().numpy(),
         )
 
     # 3. Get barycentric coords from rasterization
@@ -312,18 +298,20 @@ def extract_vertex_colors(
     view_dir = view_dir / (view_dir.norm(dim=-1, keepdim=True) + 1e-8)
     nrm_interp = nrm_interp / (nrm_interp.norm(dim=-1, keepdim=True) + 1e-8)
 
-    cos_weight = (nrm_interp * view_dir).sum(dim=-1)  # [H, W]
+    # Use abs(cos) — mesh winding order may have normals pointing inward,
+    # and nvdiffrast already handles visibility via rasterization.
+    cos_weight = (nrm_interp * view_dir).sum(dim=-1).abs()  # [H, W]
 
-    # 5. Edge guarding
+    # 5. Edge guarding: discard grazing angles and triangle-edge pixels
     valid = visible & (cos_weight > 0.1)
     bary_min = bary_full.min(dim=-1).values
     valid = valid & (bary_min > 0.01)
 
     if not valid.any():
         return VertexColorResult(
-            colors=np.zeros((V_out, 3), dtype=np.float32),
-            weights=np.zeros(V_out, dtype=np.float32),
-            positions=ref_v_pos.detach().cpu().numpy(),
+            colors=np.zeros((V_img, 3), dtype=np.float32),
+            weights=np.zeros(V_img, dtype=np.float32),
+            positions=out_positions.detach().cpu().numpy(),
         )
 
     # 6. Get pixel colors in linear RGB
@@ -349,19 +337,12 @@ def extract_vertex_colors(
         )
         img_weights.scatter_add_(0, idx, w)
 
-    # 8. Transfer to reference mesh via nearest-neighbor mapping
-    if ref_mesh is not None:
-        nn_map = _nearest_vertex_map(v_pos_img, ref_v_pos)  # [V_out] -> V_img
-        out_colors = img_colors[nn_map]  # [V_out, 3]
-        out_weights = img_weights[nn_map]  # [V_out]
-    else:
-        out_colors = img_colors
-        out_weights = img_weights
-
+    # 8. Output directly — vertex indices are consistent across images
+    # because subdivision on shared face topology is deterministic.
     return VertexColorResult(
-        colors=out_colors.detach().cpu().numpy(),
-        weights=out_weights.detach().cpu().numpy(),
-        positions=ref_v_pos.detach().cpu().numpy(),
+        colors=img_colors.detach().cpu().numpy(),
+        weights=img_weights.detach().cpu().numpy(),
+        positions=out_positions.detach().cpu().numpy(),
     )
 
 
