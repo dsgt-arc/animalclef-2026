@@ -28,6 +28,7 @@ dependencies = [
 dev = ["pytest", "pytest-cov"]
 
 [project.scripts]
+gf-canonical = "gaussian_fusion.cli:canonical_main"
 gf-extract = "gaussian_fusion.cli:extract_main"
 gf-merge = "gaussian_fusion.cli:merge_main"
 gf-render = "gaussian_fusion.cli:render_main"

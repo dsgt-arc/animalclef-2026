@@ -1,15 +1,110 @@
 """CLI entry points for Gaussian texture fusion pipeline.
 
 Commands:
-    gf-extract  — Phase 1: Extract per-vertex colors from high-res images (GPU)
-    gf-merge    — Phase 2: Merge per-image vertex colors (CPU)
-    gf-render   — Phase 3: Render multiview grids from merged vertex colors (GPU)
+    gf-canonical — Phase 0: Build consensus canonical mesh (GPU, one-time)
+    gf-extract   — Phase 1: Extract per-vertex colors from high-res images (GPU)
+    gf-merge     — Phase 2: Merge per-image vertex colors (CPU)
+    gf-render    — Phase 3: Render multiview grids from merged vertex colors (GPU)
 """
 
 from pathlib import Path
 
+import numpy as np
 import typer
 from tqdm import tqdm
+
+
+# ---------------------------------------------------------------------------
+# Canonical mesh I/O
+# ---------------------------------------------------------------------------
+
+
+def save_canonical(v_pos, t_pos_idx, embedding, path: Path):
+    """Save canonical mesh + embedding to npz."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(
+        path,
+        v_pos=v_pos.detach().cpu().numpy(),
+        t_pos_idx=t_pos_idx.detach().cpu().numpy(),
+        embedding=embedding.detach().cpu().numpy(),
+    )
+
+
+def load_canonical(path: Path) -> dict:
+    """Load canonical mesh from npz. Returns dict with numpy arrays."""
+    data = np.load(path)
+    return {
+        "v_pos": data["v_pos"],
+        "t_pos_idx": data["t_pos_idx"],
+        "embedding": data["embedding"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# gf-canonical
+# ---------------------------------------------------------------------------
+
+
+def canonical_cli(
+    prepared_dir: Path = typer.Option(..., help="Prepared 256x256 images directory"),
+    output: Path = typer.Option(
+        "artifacts/canonical.npz", help="Output path for canonical mesh .npz"
+    ),
+    checkpoint: Path = typer.Option(..., help="Fauna checkpoint path (absolute)"),
+    individuals: str = typer.Option(
+        "", help="Comma-separated individual IDs to include (empty = all)"
+    ),
+):
+    """Build consensus canonical mesh by latent-averaging all images.
+
+    Encodes all images via frozen ViT + memory bank lookup to get per-image
+    shape embeddings (128-dim), averages them, and decodes once through DMTet.
+    The result is a topology that represents the statistical centroid of all
+    views — not biased by any single frame.
+    """
+    import torch
+
+    from .fauna import FaunaInference
+
+    # Collect all prepared images
+    individual_dirs = sorted(d for d in prepared_dir.iterdir() if d.is_dir())
+    if individuals:
+        filter_set = set(individuals.split(","))
+        individual_dirs = [d for d in individual_dirs if d.name in filter_set]
+
+    rgb_files = []
+    for ind_dir in individual_dirs:
+        rgb_files.extend(sorted(ind_dir.glob("*_rgb.png")))
+
+    if not rgb_files:
+        print("ERROR: No prepared images found")
+        raise typer.Exit(1)
+
+    print(f"Found {len(rgb_files)} images across {len(individual_dirs)} individuals")
+
+    fauna = FaunaInference(checkpoint)
+
+    # Encode all images → shape embeddings
+    print("Encoding images for consensus embedding...")
+    all_embeddings = []
+    for rgb_path in tqdm(rgb_files, desc="encode"):
+        image_256 = fauna.load_image(rgb_path)
+        emb = fauna.encode_shape_embedding(image_256)  # (1, 128)
+        all_embeddings.append(emb)
+
+    mean_embedding = torch.cat(all_embeddings, dim=0).mean(dim=0)  # (128,)
+    print(f"Mean embedding norm: {mean_embedding.norm().item():.4f}")
+
+    # Decode once through DMTet
+    canonical = fauna.build_canonical(mean_embedding)
+
+    v_pos = canonical.v_pos[0]
+    t_pos_idx = canonical.t_pos_idx[0]
+    print(f"Canonical mesh: {v_pos.shape[0]} vertices, {t_pos_idx.shape[0]} faces")
+
+    save_canonical(v_pos, t_pos_idx, mean_embedding, output)
+    print(f"Saved: {output}")
 
 
 # ---------------------------------------------------------------------------
@@ -18,9 +113,12 @@ from tqdm import tqdm
 
 
 def extract_cli(
-    prepared_dir: Path = typer.Option(..., help="002's prepared 256x256 images"),
+    prepared_dir: Path = typer.Option(..., help="Prepared 256x256 images directory"),
     highres_root: Path = typer.Option(
         ..., help="CzechLynx dataset root with originals"
+    ),
+    canonical: Path = typer.Option(
+        "artifacts/canonical.npz", help="Canonical mesh from gf-canonical"
     ),
     output: Path = typer.Option(
         "artifacts/vertex_colors", help="Output directory for vertex color .npz files"
@@ -45,6 +143,18 @@ def extract_cli(
     )
     from .fauna import FaunaInference
 
+    # Load pre-computed canonical mesh
+    if not canonical.exists():
+        print(f"ERROR: Canonical mesh not found at {canonical}")
+        print("Run gf-canonical first to build the consensus mesh.")
+        raise typer.Exit(1)
+
+    canon_data = load_canonical(canonical)
+    print(
+        f"Loaded canonical mesh: {canon_data['v_pos'].shape[0]} vertices, "
+        f"{canon_data['t_pos_idx'].shape[0]} faces"
+    )
+
     # Find individual directories
     individual_dirs = sorted(d for d in prepared_dir.iterdir() if d.is_dir())
     if individuals:
@@ -53,8 +163,21 @@ def extract_cli(
 
     print(f"Found {len(individual_dirs)} individuals to process")
 
-    # Initialize Fauna (lazy — loads on first use)
+    # Initialize Fauna and load canonical mesh into it
     fauna = FaunaInference(checkpoint)
+
+    # Build canonical mesh from saved embedding — this runs DMTet once with
+    # the exact same embedding used during gf-canonical, producing an
+    # identical mesh topology.
+    mean_embedding = torch.from_numpy(canon_data["embedding"]).to(fauna.device)
+    fauna.build_canonical(mean_embedding)
+
+    # Pre-subdivide canonical mesh for reference positions
+    canon_v = torch.from_numpy(canon_data["v_pos"]).to(fauna.device)
+    canon_f = torch.from_numpy(canon_data["t_pos_idx"]).to(fauna.device)
+    ref_v, ref_f, _ = subdivide_mesh(canon_v, canon_f, levels=subdivide_levels)
+    ref_positions = ref_v
+    print(f"Subdivided: {ref_positions.shape[0]} vertices, {ref_f.shape[0]} faces")
 
     for ind_dir in individual_dirs:
         identity = ind_dir.name
@@ -67,7 +190,6 @@ def extract_cli(
 
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        # Find prepared images (256x256)
         rgb_files = sorted(ind_dir.glob("*_rgb.png"))
         if not rgb_files:
             print(f"No prepared images for {identity}, skipping")
@@ -75,39 +197,13 @@ def extract_cli(
 
         print(f"\n=== Processing {identity}: {len(rgb_files)} images ===")
 
-        # --- Phase 0: Build consensus canonical mesh ---
-        # Encode all images to shape embeddings, average, decode once via
-        # DMTet. This gives a "centroid prior" that is not biased by any
-        # single frame's viewing angle or occlusion.
-        print(f"  Encoding {len(rgb_files)} images for consensus embedding...")
-        all_embeddings = []
-        for rgb_path in tqdm(rgb_files, desc=f"{identity} (encode)"):
-            image_256 = fauna.load_image(rgb_path)
-            emb = fauna.encode_shape_embedding(image_256)  # (1, 128)
-            all_embeddings.append(emb)
-
-        mean_embedding = torch.cat(all_embeddings, dim=0).mean(dim=0)  # (128,)
-        canonical = fauna.build_canonical(mean_embedding)
-
-        ref_v, ref_f, _ = subdivide_mesh(
-            canonical.v_pos[0], canonical.t_pos_idx[0], levels=subdivide_levels
-        )
-        ref_positions = ref_v
-        print(
-            f"  Canonical mesh: {canonical.v_pos[0].shape[0]} vertices "
-            f"({ref_positions.shape[0]} after subdivision, "
-            f"{ref_f.shape[0]} faces)"
-        )
-
-        # --- Phase 1: Extract per-image vertex colors ---
-        for rgb_path in tqdm(rgb_files, desc=f"{identity} (extract)"):
+        for rgb_path in tqdm(rgb_files, desc=identity):
             image_id = rgb_path.stem.replace("_rgb", "")
             npz_path = out_dir / f"{image_id}.npz"
 
             if npz_path.exists() and not force:
                 continue
 
-            # Find high-res original
             highres_path = find_highres_image(image_id, identity, highres_root)
             if highres_path is None:
                 print(f"  Warning: no high-res image for {image_id}, skipping")
@@ -117,10 +213,8 @@ def extract_cli(
             image_256 = fauna.load_image(rgb_path)
             outputs = fauna.infer_with_canonical(image_256)
 
-            # Load high-res original
             highres_img = load_highres_image(highres_path, device=fauna.device)
 
-            # Extract vertex colors (direct vertex indexing, canonical topology)
             result = extract_vertex_colors(
                 outputs,
                 highres_img,
@@ -130,7 +224,6 @@ def extract_cli(
 
             save_vertex_colors(result, npz_path)
 
-        # Mark done
         sentinel.touch()
         print(f"Done: {identity}")
 
@@ -188,46 +281,37 @@ def render_cli(
     output: Path = typer.Option(
         "artifacts/renders", help="Output directory for rendered images"
     ),
-    checkpoint: Path = typer.Option(..., help="Fauna checkpoint (for mesh topology)"),
-    prepared_dir: Path = typer.Option(
-        ..., help="002's prepared dir (for one Fauna forward pass to get mesh)"
+    canonical: Path = typer.Option(
+        "artifacts/canonical.npz", help="Canonical mesh from gf-canonical"
     ),
     resolution: int = typer.Option(512, help="Per-view render resolution"),
     subdivide_levels: int = typer.Option(2, help="Must match extract phase"),
 ):
     """Render multiview grids from merged vertex colors."""
+    import nvdiffrast.torch as dr
     import torch
 
     from .extract import subdivide_mesh
-    from .fauna import FaunaInference
     from .merge import load_merged
     from .render import render_multiview_grid, save_render
 
-    # Load Fauna to get reference mesh topology
-    fauna = FaunaInference(checkpoint)
-
-    # We need one forward pass to get mesh topology
-    # Use any prepared image
-    all_rgb = sorted(prepared_dir.glob("*/*_rgb.png"))
-    if not all_rgb:
-        all_rgb = sorted(prepared_dir.glob("*_rgb.png"))
-    if not all_rgb:
-        print("ERROR: No prepared images found")
+    # Load canonical mesh (no Fauna needed for rendering!)
+    if not canonical.exists():
+        print(f"ERROR: Canonical mesh not found at {canonical}")
         raise typer.Exit(1)
 
-    print(f"Loading Fauna mesh topology from {all_rgb[0].name}...")
-    image = fauna.load_image(all_rgb[0])
-    outputs = fauna.infer(image)
+    canon_data = load_canonical(canonical)
+    canon_v = torch.from_numpy(canon_data["v_pos"]).cuda()
+    canon_f = torch.from_numpy(canon_data["t_pos_idx"]).cuda()
+    _, t_pos_idx_sub, _ = subdivide_mesh(canon_v, canon_f, levels=subdivide_levels)
 
-    # Get subdivided mesh from prior_shape (consistent topology across all images)
-    prior_shape = outputs["prior_shape"]
-    v_pos_orig = prior_shape.v_pos[0]
-    t_pos_idx_orig = prior_shape.t_pos_idx[0]
-    _, t_pos_idx_sub, _ = subdivide_mesh(
-        v_pos_orig, t_pos_idx_orig, levels=subdivide_levels
+    print(
+        f"Canonical mesh: {canon_v.shape[0]} vertices "
+        f"({t_pos_idx_sub.shape[0]} faces after subdivision)"
     )
 
-    # Render each merged individual
+    ctx = dr.RasterizeCudaContext()
+
     merged_files = sorted(merged_dir.glob("*.npz"))
     print(f"Found {len(merged_files)} merged files to render")
 
@@ -237,12 +321,11 @@ def render_cli(
 
         merged = load_merged(merged_path)
 
-        # Use merged positions as vertex positions
-        v_pos = torch.from_numpy(merged.positions).to(fauna.device)
-        vertex_colors = torch.from_numpy(merged.colors).to(fauna.device)
+        v_pos = torch.from_numpy(merged.positions).cuda()
+        vertex_colors = torch.from_numpy(merged.colors).cuda()
 
         grid = render_multiview_grid(
-            v_pos, t_pos_idx_sub, vertex_colors, fauna.ctx, resolution=resolution
+            v_pos, t_pos_idx_sub, vertex_colors, ctx, resolution=resolution
         )
 
         out_path = output / identity / "MULTIVIEW.png"
@@ -255,6 +338,10 @@ def render_cli(
 # ---------------------------------------------------------------------------
 # Typer entry point wrappers (required for pyproject.toml [project.scripts])
 # ---------------------------------------------------------------------------
+
+
+def canonical_main():
+    typer.run(canonical_cli)
 
 
 def extract_main():

@@ -72,12 +72,28 @@ if [ -n "$INDIVIDUAL" ]; then
     INDIVIDUAL_FLAG="--individuals $INDIVIDUAL"
 fi
 
+# Phase 0: Build consensus canonical mesh (if not already done)
+CANONICAL="artifacts/canonical.npz"
+if [ ! -f "$CANONICAL" ]; then
+    echo ""
+    echo "=== Phase 0: Build Consensus Canonical Mesh ==="
+    uv run gf-canonical \
+        --prepared-dir "${prepared_dir}" \
+        --output "${CANONICAL}" \
+        --checkpoint "${fauna_checkpoint}" \
+        $INDIVIDUAL_FLAG
+else
+    echo ""
+    echo "Canonical mesh already exists: ${CANONICAL}"
+fi
+
 # Phase 1: Extract vertex colors
 echo ""
 echo "=== Phase 1: Extract Vertex Colors ==="
 uv run gf-extract \
     --prepared-dir "${prepared_dir}" \
     --highres-root "${CZECHLYNX_ROOT}" \
+    --canonical "${CANONICAL}" \
     --output artifacts/vertex_colors/ \
     --checkpoint "${fauna_checkpoint}" \
     $INDIVIDUAL_FLAG
@@ -95,6 +111,7 @@ date
 
 echo ""
 echo "Outputs:"
+echo "  - Canonical mesh: ${CANONICAL}"
 echo "  - Vertex colors: artifacts/vertex_colors/"
 echo "  - Merged: artifacts/merged/"
 ls -lh artifacts/merged/*.npz 2>/dev/null || echo "  (no merged files found)"
