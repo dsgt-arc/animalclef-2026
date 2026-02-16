@@ -77,11 +77,12 @@ CANONICAL="artifacts/canonical.npz"
 if [ ! -f "$CANONICAL" ]; then
     echo ""
     echo "=== Phase 0: Build Consensus Canonical Mesh ==="
+    # Encode ALL individuals for a species-level canonical mesh —
+    # do not filter by $INDIVIDUAL_FLAG here.
     uv run gf-canonical \
         --prepared-dir "${prepared_dir}" \
         --output "${CANONICAL}" \
-        --checkpoint "${fauna_checkpoint}" \
-        $INDIVIDUAL_FLAG
+        --checkpoint "${fauna_checkpoint}"
 else
     echo ""
     echo "Canonical mesh already exists: ${CANONICAL}"
