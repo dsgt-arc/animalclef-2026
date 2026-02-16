@@ -19,6 +19,8 @@ dependencies = [
     "accelerate",
     "einops",
     "imageio",  # Required by Fauna
+    "pycocotools",
+    "scipy",
 ]
 
 # Note: nvdiffrast must be installed separately from source:
@@ -30,7 +32,7 @@ dev = ["pytest", "pytest-cov"]
 [project.scripts]
 gf-canonical = "gaussian_fusion.cli:canonical_main"
 gf-extract = "gaussian_fusion.cli:extract_main"
-gf-merge = "gaussian_fusion.cli:merge_main"
+gf-fuse = "gaussian_fusion.cli:fuse_main"
 gf-render = "gaussian_fusion.cli:render_main"
 
 [tool.uv.sources]

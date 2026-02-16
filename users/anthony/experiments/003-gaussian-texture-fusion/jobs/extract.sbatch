@@ -11,7 +11,7 @@
 #   sbatch jobs/extract.sbatch                  # all individuals
 #   sbatch jobs/extract.sbatch lynx_006         # specific individual
 #
-# Runs Phase 1 (extract vertex colors) + Phase 2 (merge) for each individual.
+# Runs Phase 1 (extract surfels) + Phase 2 (fuse) for each individual.
 
 set -eu
 
@@ -20,7 +20,7 @@ INDIVIDUAL=${1:-}
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
 
 echo "=============================================="
-echo "Job: Gaussian Texture Fusion - Extract + Merge"
+echo "Job: Gaussian Texture Fusion - Extract + Fuse"
 echo "=============================================="
 hostname
 date
@@ -88,31 +88,33 @@ else
     echo "Canonical mesh already exists: ${CANONICAL}"
 fi
 
-# Phase 1: Extract vertex colors
+# Phase 1: Extract surfels
 echo ""
-echo "=== Phase 1: Extract Vertex Colors ==="
+echo "=== Phase 1: Extract Surfels ==="
 uv run gf-extract \
     --prepared-dir "${prepared_dir}" \
     --highres-root "${CZECHLYNX_ROOT}" \
     --canonical "${CANONICAL}" \
-    --output artifacts/vertex_colors/ \
+    --output artifacts/surfels/ \
     --checkpoint "${fauna_checkpoint}" \
+    --metadata-csv "${CZECHLYNX_ROOT}/metadata.csv" \
     $INDIVIDUAL_FLAG
 
-# Phase 2: Merge
+# Phase 2: Fuse
 echo ""
-echo "=== Phase 2: Merge Vertex Colors ==="
-uv run gf-merge \
-    --input artifacts/vertex_colors/ \
-    --output artifacts/merged/
+echo "=== Phase 2: Gaussian Surfel Fusion ==="
+uv run gf-fuse \
+    --input artifacts/surfels/ \
+    --output artifacts/merged/ \
+    --canonical "${CANONICAL}"
 
 echo ""
-echo "=== Extract + Merge Complete ==="
+echo "=== Extract + Fuse Complete ==="
 date
 
 echo ""
 echo "Outputs:"
 echo "  - Canonical mesh: ${CANONICAL}"
-echo "  - Vertex colors: artifacts/vertex_colors/"
-echo "  - Merged: artifacts/merged/"
+echo "  - Surfels: artifacts/surfels/"
+echo "  - Fused: artifacts/merged/"
 ls -lh artifacts/merged/*.npz 2>/dev/null || echo "  (no merged files found)"

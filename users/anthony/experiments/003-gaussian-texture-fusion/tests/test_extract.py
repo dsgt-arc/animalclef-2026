@@ -1,18 +1,15 @@
-"""Tests for extract.py — subdivision, color space, I/O."""
-
-import tempfile
-from pathlib import Path
+"""Tests for extract.py — subdivision, color space, surfel I/O."""
 
 import numpy as np
 import pytest
 import torch
 
 from gaussian_fusion.extract import (
-    VertexColorResult,
+    SurfelCloud,
     linear_to_srgb,
     load_highres_image,
-    load_vertex_colors,
-    save_vertex_colors,
+    load_surfels,
+    save_surfels,
     srgb_to_linear,
     subdivide_mesh,
 )
@@ -100,36 +97,47 @@ class TestSubdivision:
         assert torch.allclose(norms, torch.ones_like(norms), atol=1e-5)
 
 
-class TestVertexColorIO:
-    def test_save_load_roundtrip(self):
+class TestSurfelIO:
+    def test_save_load_roundtrip(self, tmp_path):
         """npz serialization roundtrip preserves data."""
-        V = 100
-        result = VertexColorResult(
-            colors=np.random.rand(V, 3).astype(np.float32),
-            weights=np.random.rand(V).astype(np.float32),
-            positions=np.random.rand(V, 3).astype(np.float32),
+        N = 100
+        cloud = SurfelCloud(
+            canonical_pos=np.random.rand(N, 3).astype(np.float32),
+            canonical_normal=np.random.rand(N, 3).astype(np.float32),
+            color=np.random.rand(N, 3).astype(np.float32),
+            weight=np.random.rand(N).astype(np.float32),
+            image_id="img_18002",
+            num_raw_pixels=5000,
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "test.npz"
-            save_vertex_colors(result, path)
-            loaded = load_vertex_colors(path)
+        path = tmp_path / "test.npz"
+        save_surfels(cloud, path)
+        loaded = load_surfels(path)
 
-        np.testing.assert_array_almost_equal(loaded.colors, result.colors)
-        np.testing.assert_array_almost_equal(loaded.weights, result.weights)
-        np.testing.assert_array_almost_equal(loaded.positions, result.positions)
-
-    def test_vertex_color_result_shapes(self):
-        """VertexColorResult validates shapes."""
-        V = 50
-        result = VertexColorResult(
-            colors=np.zeros((V, 3), dtype=np.float32),
-            weights=np.zeros(V, dtype=np.float32),
-            positions=np.zeros((V, 3), dtype=np.float32),
+        np.testing.assert_array_almost_equal(loaded.canonical_pos, cloud.canonical_pos)
+        np.testing.assert_array_almost_equal(
+            loaded.canonical_normal, cloud.canonical_normal
         )
-        assert result.colors.shape == (V, 3)
-        assert result.weights.shape == (V,)
-        assert result.positions.shape == (V, 3)
+        np.testing.assert_array_almost_equal(loaded.color, cloud.color)
+        np.testing.assert_array_almost_equal(loaded.weight, cloud.weight)
+        assert loaded.image_id == cloud.image_id
+        assert loaded.num_raw_pixels == cloud.num_raw_pixels
+
+    def test_surfel_cloud_shapes(self):
+        """SurfelCloud fields have consistent shapes."""
+        N = 50
+        cloud = SurfelCloud(
+            canonical_pos=np.zeros((N, 3), dtype=np.float32),
+            canonical_normal=np.zeros((N, 3), dtype=np.float32),
+            color=np.zeros((N, 3), dtype=np.float32),
+            weight=np.zeros(N, dtype=np.float32),
+            image_id="test",
+            num_raw_pixels=N,
+        )
+        assert cloud.canonical_pos.shape == (N, 3)
+        assert cloud.canonical_normal.shape == (N, 3)
+        assert cloud.color.shape == (N, 3)
+        assert cloud.weight.shape == (N,)
 
 
 class TestLoadHighresImage:

@@ -91,14 +91,15 @@ def render_vertex_colored_mesh(
 
     # Project vertices to clip space
     v_h = torch.cat([v_pos, torch.ones(v_pos.shape[0], 1, device=device)], dim=-1)
-    v_clip = (mvp.to(device) @ v_h.T).T.unsqueeze(0).float()  # [1, V, 4]
+    v_clip = (mvp.to(device) @ v_h.T).T.unsqueeze(0).float().contiguous()  # [1, V, 4]
 
     # Rasterize
-    rast, _ = dr.rasterize(ctx, v_clip, t_pos_idx.int(), resolution)
+    tri = t_pos_idx.int().contiguous()
+    rast, _ = dr.rasterize(ctx, v_clip, tri, resolution)
 
     # Interpolate vertex colors
     vc_batch = vertex_colors.unsqueeze(0).contiguous()  # [1, V, 3]
-    color_interp, _ = dr.interpolate(vc_batch, rast, t_pos_idx.int())  # [1, H, W, 3]
+    color_interp, _ = dr.interpolate(vc_batch, rast, tri)  # [1, H, W, 3]
 
     # Compose with background
     visible = (rast[..., 3:] > 0).float()  # [1, H, W, 1]

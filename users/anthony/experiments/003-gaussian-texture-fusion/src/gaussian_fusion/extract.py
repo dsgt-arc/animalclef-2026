@@ -1,12 +1,16 @@
-"""Phase 1: Extract per-vertex colors from high-res images via nvdiffrast rasterization.
+"""Phase 1: Extract surfels from high-res images via nvdiffrast rasterization.
 
 Pipeline:
 1. Subdivide Fauna mesh (Loop subdivision) for higher vertex density
-2. Rasterize at original image resolution
-3. Scatter image pixel colors to vertices weighted by viewing angle
-4. Save per-image vertex color arrays for later merging
+2. Rasterize deformed mesh at original image resolution
+3. Dual-mesh interpolation: map each visible pixel to canonical surface position
+4. Apply foreground mask + color normalization
+5. Pack valid pixels into a SurfelCloud for later Gaussian fusion
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -186,188 +190,208 @@ def find_highres_image(image_id: str, identity: str, highres_root: Path) -> Path
 
 
 # ---------------------------------------------------------------------------
-# Core extraction
+# Surfel extraction (dual-mesh interpolation)
 # ---------------------------------------------------------------------------
 
 
 @dataclass
-class VertexColorResult:
-    """Per-image vertex color extraction result."""
+class SurfelCloud:
+    """Per-image surfel (surface element) extraction result.
 
-    colors: np.ndarray  # [V, 3] weighted color sum (linear RGB)
-    weights: np.ndarray  # [V,] accumulated weight
-    positions: np.ndarray  # [V, 3] vertex positions
+    Each surfel is a foreground pixel mapped to the canonical mesh surface
+    via dual-mesh interpolation.  Decouples texture resolution from mesh
+    vertex density.
+    """
+
+    canonical_pos: np.ndarray  # [N, 3] position on canonical surface
+    canonical_normal: np.ndarray  # [N, 3] normal from canonical mesh
+    color: np.ndarray  # [N, 3] linear RGB
+    weight: np.ndarray  # [N,] viewing angle confidence
+    image_id: str
+    num_raw_pixels: int  # foreground pixels before filtering
 
 
-def extract_vertex_colors(
+def extract_surfels(
     fauna_outputs: dict,
     highres_image: torch.Tensor,
     ctx,
-    ref_positions: torch.Tensor | None = None,
+    canonical_v_pos: torch.Tensor,
+    canonical_t_pos_idx: torch.Tensor,
+    foreground_mask: np.ndarray | None = None,
+    color_norm_fn: Callable | None = None,
     subdivide_levels: int = 2,
-) -> VertexColorResult:
-    """Extract per-vertex colors from a high-res image via nvdiffrast rasterization.
+    cos_threshold: float = 0.2,
+    bary_threshold: float = 0.01,
+) -> SurfelCloud | None:
+    """Extract surfels from a high-res image via dual-mesh interpolation.
 
-    Strategy: rasterize using the per-image deformed mesh at full image resolution,
-    scatter pixel colors to vertices weighted by viewing angle. Since all per-image
-    meshes share the same face topology (DMTet connectivity), subdivision produces
-    matching vertex indices — vertex i in any subdivided mesh corresponds to the
-    same topological location. No nearest-neighbor transfer needed.
+    Core idea: rasterize the **deformed** mesh at image resolution to get
+    per-pixel (triangle_id, barycentrics). Then use those same indices to
+    interpolate positions and normals from the **canonical** mesh.  Since
+    ``infer_with_canonical()`` guarantees identical ``t_pos_idx``, the
+    canonical and deformed meshes share face topology after subdivision.
 
     Args:
-        fauna_outputs: Dict from FaunaInference.infer().
+        fauna_outputs: Dict from FaunaInference.infer_with_canonical().
         highres_image: Original image [1, 3, H, W] in sRGB [0,1].
         ctx: nvdiffrast CUDA context.
-        ref_positions: Subdivided prior_shape vertex positions [V, 3] for output.
-            Used only for the positions field in VertexColorResult (consistent
-            reference frame). If provided, asserts vertex count matches.
-            If None, uses per-image deformed positions.
-        subdivide_levels: Loop subdivision depth (default 2).
+        canonical_v_pos: Subdivided canonical vertex positions [V, 3].
+        canonical_t_pos_idx: Subdivided canonical face indices [F, 3].
+        foreground_mask: Optional [H, W] binary mask (1 = foreground).
+        color_norm_fn: Optional callable(pixels_srgb [N,3]) -> [N,3] for
+            affine color normalization (operates on sRGB [0,1]).
+        subdivide_levels: Loop subdivision depth.
+        cos_threshold: Minimum |cos(normal, view_dir)| to keep a surfel.
+        bary_threshold: Minimum barycentric coordinate (edge guard).
 
     Returns:
-        VertexColorResult with weighted colors in linear RGB.
+        SurfelCloud with valid surfels, or None if no valid pixels.
     """
     import nvdiffrast.torch as dr
 
-    # Use per-image deformed shape for rasterization (matches mvp camera)
     mesh = fauna_outputs["shape"]
     mvp = fauna_outputs["mvp"]
     device = highres_image.device
 
     _, _, img_h, img_w = highres_image.shape
 
-    # Subdivide the per-image mesh for rasterization
-    v_pos_img, t_pos_idx_img, v_nrm_img = subdivide_mesh(
+    # 1. Subdivide deformed mesh for rasterization
+    v_pos_def, t_pos_idx_sub, _ = subdivide_mesh(
         mesh.v_pos[0], mesh.t_pos_idx[0], levels=subdivide_levels
     )
 
-    V_img = v_pos_img.shape[0]
+    V_sub = v_pos_def.shape[0]
 
-    # Topology calibration: vertex count must match reference mesh.
-    # Both share the same DMTet face connectivity, so subdivision is
-    # deterministic and produces identical vertex count.
-    if ref_positions is not None:
-        V_ref = ref_positions.shape[0]
-        if V_img != V_ref:
-            raise ValueError(
-                f"Topology mismatch: per-image subdivided mesh has {V_img} vertices "
-                f"but reference has {V_ref}. Face topology may differ."
-            )
-        out_positions = ref_positions
-    else:
-        out_positions = v_pos_img
+    # Topology check
+    assert V_sub == canonical_v_pos.shape[0], (
+        f"Topology mismatch: deformed has {V_sub} verts, "
+        f"canonical has {canonical_v_pos.shape[0]}"
+    )
 
-    # 2. Rasterize at original image resolution
+    # 2. Rasterize deformed mesh at image resolution
     v_pos_h = torch.cat(
-        [v_pos_img, torch.ones(V_img, 1, device=device)], dim=-1
-    ).unsqueeze(0)  # [1, V, 4]
-    v_clip = torch.bmm(v_pos_h, mvp.transpose(-1, -2)).float()  # [1, V, 4]
+        [v_pos_def, torch.ones(V_sub, 1, device=device)], dim=-1
+    ).unsqueeze(0)
+    v_clip = torch.bmm(v_pos_h, mvp.transpose(-1, -2)).float()
 
-    rast, _ = dr.rasterize(ctx, v_clip, t_pos_idx_img.int(), (img_h, img_w))
+    faces_int = t_pos_idx_sub.int()
+    rast, _ = dr.rasterize(ctx, v_clip, faces_int, (img_h, img_w))
 
     face_ids = rast[0, :, :, 3]  # [H, W]
-    visible = face_ids > 0  # [H, W]
+    visible = face_ids > 0
+
+    # 3. Apply foreground mask
+    if foreground_mask is not None:
+        fg_mask_t = torch.from_numpy(foreground_mask).to(
+            device=device, dtype=torch.bool
+        )
+        assert fg_mask_t.shape == (img_h, img_w), (
+            f"Mask shape {fg_mask_t.shape} != image shape ({img_h}, {img_w})"
+        )
+        visible = visible & fg_mask_t
+
+    num_raw_pixels = int(visible.sum().item())
 
     if not visible.any():
-        return VertexColorResult(
-            colors=np.zeros((V_img, 3), dtype=np.float32),
-            weights=np.zeros(V_img, dtype=np.float32),
-            positions=out_positions.detach().cpu().numpy(),
-        )
+        return None
 
-    # 3. Get barycentric coords from rasterization
-    bary = rast[0, :, :, :2]  # [H, W, 2]
+    # 4. Barycentrics and edge guard
+    bary = rast[0, :, :, :2]
     bary_w = 1.0 - bary[..., 0] - bary[..., 1]
-    bary_full = torch.stack([bary_w, bary[..., 0], bary[..., 1]], dim=-1)  # [H, W, 3]
+    bary_full = torch.stack([bary_w, bary[..., 0], bary[..., 1]], dim=-1)
 
-    tri_ids = face_ids.long() - 1  # [H, W], 0-indexed
-
-    # 4. Interpolate surface normals at visible pixels
-    v_nrm_batch = v_nrm_img.unsqueeze(0).contiguous()
-    nrm_interp, _ = dr.interpolate(v_nrm_batch, rast, t_pos_idx_img.int())
-    nrm_interp = nrm_interp[0]  # [H, W, 3]
-
-    # View direction
-    campos = fauna_outputs["campos"]  # [1, 3]
-    pos_interp, _ = dr.interpolate(
-        v_pos_img.unsqueeze(0).contiguous(), rast, t_pos_idx_img.int()
-    )
-    pos_interp = pos_interp[0]  # [H, W, 3]
-
-    view_dir = campos[0].unsqueeze(0).unsqueeze(0) - pos_interp
-    view_dir = view_dir / (view_dir.norm(dim=-1, keepdim=True) + 1e-8)
-    nrm_interp = nrm_interp / (nrm_interp.norm(dim=-1, keepdim=True) + 1e-8)
-
-    # Use abs(cos) — mesh winding order may have normals pointing inward,
-    # and nvdiffrast already handles visibility via rasterization.
-    cos_weight = (nrm_interp * view_dir).sum(dim=-1).abs()  # [H, W]
-
-    # 5. Edge guarding: discard grazing angles and triangle-edge pixels
-    valid = visible & (cos_weight > 0.1)
     bary_min = bary_full.min(dim=-1).values
-    valid = valid & (bary_min > 0.01)
+    valid = visible & (bary_min > bary_threshold)
+
+    # 5. Dual-mesh interpolation: canonical positions + normals
+    canon_v_batch = canonical_v_pos.unsqueeze(0).contiguous()
+    canon_pos_interp, _ = dr.interpolate(canon_v_batch, rast, faces_int)
+    canon_pos_interp = canon_pos_interp[0]  # [H, W, 3]
+
+    canon_nrm = _compute_vertex_normals(canonical_v_pos, canonical_t_pos_idx)
+    canon_nrm_batch = canon_nrm.unsqueeze(0).contiguous()
+    canon_nrm_interp, _ = dr.interpolate(canon_nrm_batch, rast, faces_int)
+    canon_nrm_interp = canon_nrm_interp[0]  # [H, W, 3]
+    canon_nrm_interp = canon_nrm_interp / (
+        canon_nrm_interp.norm(dim=-1, keepdim=True) + 1e-8
+    )
+
+    # 6. Viewing angle weight (using deformed normals + camera position)
+    def_nrm = _compute_vertex_normals(v_pos_def, t_pos_idx_sub)
+    def_nrm_batch = def_nrm.unsqueeze(0).contiguous()
+    def_nrm_interp, _ = dr.interpolate(def_nrm_batch, rast, faces_int)
+    def_nrm_interp = def_nrm_interp[0]
+    def_nrm_interp = def_nrm_interp / (def_nrm_interp.norm(dim=-1, keepdim=True) + 1e-8)
+
+    campos = fauna_outputs["campos"]  # [1, 3]
+    def_pos_batch = v_pos_def.unsqueeze(0).contiguous()
+    def_pos_interp, _ = dr.interpolate(def_pos_batch, rast, faces_int)
+    def_pos_interp = def_pos_interp[0]
+
+    view_dir = campos[0].unsqueeze(0).unsqueeze(0) - def_pos_interp
+    view_dir = view_dir / (view_dir.norm(dim=-1, keepdim=True) + 1e-8)
+
+    cos_weight = (def_nrm_interp * view_dir).sum(dim=-1).abs()
+    valid = valid & (cos_weight > cos_threshold)
 
     if not valid.any():
-        return VertexColorResult(
-            colors=np.zeros((V_img, 3), dtype=np.float32),
-            weights=np.zeros(V_img, dtype=np.float32),
-            positions=out_positions.detach().cpu().numpy(),
-        )
+        return None
 
-    # 6. Get pixel colors in linear RGB
+    # 7. Gather valid pixel colors
     y_coords, x_coords = torch.where(valid)
     pixel_colors_srgb = highres_image[0, :, y_coords, x_coords].T  # [N, 3]
-    pixel_colors = srgb_to_linear(pixel_colors_srgb)
 
-    pixel_weight = cos_weight[valid].clamp(min=0)
+    # Apply color normalization in sRGB space (if provided)
+    if color_norm_fn is not None:
+        pixel_colors_srgb_np = pixel_colors_srgb.cpu().numpy()
+        pixel_colors_srgb_np = color_norm_fn(pixel_colors_srgb_np)
+        pixel_colors_srgb = torch.from_numpy(pixel_colors_srgb_np).to(device)
 
-    # 7. Scatter weighted colors to per-image mesh vertices
-    valid_tri_ids = tri_ids[valid]
-    valid_bary = bary_full[valid]
-    v_idx = t_pos_idx_img[valid_tri_ids]  # [N, 3]
+    pixel_colors_linear = srgb_to_linear(pixel_colors_srgb)
 
-    img_colors = torch.zeros(V_img, 3, device=device, dtype=torch.float32)
-    img_weights = torch.zeros(V_img, device=device, dtype=torch.float32)
+    # 8. Gather canonical positions, normals, weights
+    canon_pos_valid = canon_pos_interp[valid]  # [N, 3]
+    canon_nrm_valid = canon_nrm_interp[valid]  # [N, 3]
+    weights_valid = cos_weight[valid]  # [N]
 
-    for k in range(3):
-        w = pixel_weight * valid_bary[:, k]
-        idx = v_idx[:, k]
-        img_colors.scatter_add_(
-            0, idx.unsqueeze(1).expand(-1, 3), pixel_colors * w.unsqueeze(1)
-        )
-        img_weights.scatter_add_(0, idx, w)
-
-    # 8. Output directly — vertex indices are consistent across images
-    # because subdivision on shared face topology is deterministic.
-    return VertexColorResult(
-        colors=img_colors.detach().cpu().numpy(),
-        weights=img_weights.detach().cpu().numpy(),
-        positions=out_positions.detach().cpu().numpy(),
+    return SurfelCloud(
+        canonical_pos=canon_pos_valid.detach().cpu().numpy().astype(np.float32),
+        canonical_normal=canon_nrm_valid.detach().cpu().numpy().astype(np.float32),
+        color=pixel_colors_linear.detach().cpu().numpy().astype(np.float32),
+        weight=weights_valid.detach().cpu().numpy().astype(np.float32),
+        image_id="",
+        num_raw_pixels=num_raw_pixels,
     )
 
 
 # ---------------------------------------------------------------------------
-# I/O
+# Surfel I/O
 # ---------------------------------------------------------------------------
 
 
-def save_vertex_colors(result: VertexColorResult, path: str | Path):
-    """Save vertex color result to .npz file."""
+def save_surfels(cloud: SurfelCloud, path: str | Path):
+    """Save surfel cloud to .npz file."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(
         path,
-        colors=result.colors,
-        weights=result.weights,
-        positions=result.positions,
+        canonical_pos=cloud.canonical_pos,
+        canonical_normal=cloud.canonical_normal,
+        color=cloud.color,
+        weight=cloud.weight,
+        image_id=np.array(cloud.image_id),
+        num_raw_pixels=np.array(cloud.num_raw_pixels),
     )
 
 
-def load_vertex_colors(path: str | Path) -> VertexColorResult:
-    """Load vertex color result from .npz file."""
-    data = np.load(path)
-    return VertexColorResult(
-        colors=data["colors"],
-        weights=data["weights"],
-        positions=data["positions"],
+def load_surfels(path: str | Path) -> SurfelCloud:
+    """Load surfel cloud from .npz file."""
+    data = np.load(path, allow_pickle=False)
+    return SurfelCloud(
+        canonical_pos=data["canonical_pos"],
+        canonical_normal=data["canonical_normal"],
+        color=data["color"],
+        weight=data["weight"],
+        image_id=str(data["image_id"]),
+        num_raw_pixels=int(data["num_raw_pixels"]),
     )
