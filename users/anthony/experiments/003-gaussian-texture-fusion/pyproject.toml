@@ -1,0 +1,47 @@
+[project]
+name = "gaussian-fusion"
+version = "0.0.1"
+description = "Gaussian texture fusion: high-res vertex coloring from Fauna meshes"
+requires-python = ">=3.11"
+dependencies = [
+    "torch",
+    "torchvision",
+    "numpy",
+    "Pillow",
+    "wildlife-datasets",
+    "wildlife-tools",
+    "huggingface-hub",
+    "typer",
+    "tqdm",
+    "hydra-core",
+    "omegaconf",
+    "pytest",
+    "accelerate",
+    "einops",
+    "imageio",  # Required by Fauna
+]
+
+# Note: nvdiffrast must be installed separately from source:
+# pip install git+https://github.com/NVlabs/nvdiffrast
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-cov"]
+
+[project.scripts]
+gf-extract = "gaussian_fusion.cli:extract_main"
+gf-merge = "gaussian_fusion.cli:merge_main"
+gf-render = "gaussian_fusion.cli:render_main"
+
+[tool.uv.sources]
+wildlife-tools = { git = "https://github.com/WildlifeDatasets/wildlife-tools" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gaussian_fusion"]
