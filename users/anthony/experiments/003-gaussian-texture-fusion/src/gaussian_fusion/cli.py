@@ -34,6 +34,8 @@ def extract_cli(
 ):
     """Extract per-vertex colors from high-res images via Fauna + nvdiffrast."""
 
+    import torch
+
     from .extract import (
         extract_vertex_colors,
         find_highres_image,
@@ -54,13 +56,6 @@ def extract_cli(
     # Initialize Fauna (lazy — loads on first use)
     fauna = FaunaInference(checkpoint)
 
-    # Fixed-topology pipeline: cache the canonical mesh from the first
-    # inference, then use infer_with_canonical() for all subsequent images.
-    # This bypasses DMTet's per-image marching (which produces variable vertex
-    # counts) and instead deforms the cached canonical mesh via LBS skinning.
-    ref_positions = None
-    canonical_initialized = False
-
     for ind_dir in individual_dirs:
         identity = ind_dir.name
         out_dir = output / identity
@@ -80,7 +75,32 @@ def extract_cli(
 
         print(f"\n=== Processing {identity}: {len(rgb_files)} images ===")
 
-        for rgb_path in tqdm(rgb_files, desc=identity):
+        # --- Phase 0: Build consensus canonical mesh ---
+        # Encode all images to shape embeddings, average, decode once via
+        # DMTet. This gives a "centroid prior" that is not biased by any
+        # single frame's viewing angle or occlusion.
+        print(f"  Encoding {len(rgb_files)} images for consensus embedding...")
+        all_embeddings = []
+        for rgb_path in tqdm(rgb_files, desc=f"{identity} (encode)"):
+            image_256 = fauna.load_image(rgb_path)
+            emb = fauna.encode_shape_embedding(image_256)  # (1, 128)
+            all_embeddings.append(emb)
+
+        mean_embedding = torch.cat(all_embeddings, dim=0).mean(dim=0)  # (128,)
+        canonical = fauna.build_canonical(mean_embedding)
+
+        ref_v, ref_f, _ = subdivide_mesh(
+            canonical.v_pos[0], canonical.t_pos_idx[0], levels=subdivide_levels
+        )
+        ref_positions = ref_v
+        print(
+            f"  Canonical mesh: {canonical.v_pos[0].shape[0]} vertices "
+            f"({ref_positions.shape[0]} after subdivision, "
+            f"{ref_f.shape[0]} faces)"
+        )
+
+        # --- Phase 1: Extract per-image vertex colors ---
+        for rgb_path in tqdm(rgb_files, desc=f"{identity} (extract)"):
             image_id = rgb_path.stem.replace("_rgb", "")
             npz_path = out_dir / f"{image_id}.npz"
 
@@ -93,29 +113,9 @@ def extract_cli(
                 print(f"  Warning: no high-res image for {image_id}, skipping")
                 continue
 
-            # Run Fauna on 256x256 prepared image.
-            # First call: full infer() to cache canonical mesh topology.
-            # Subsequent calls: infer_with_canonical() — skips DMTet, deforms
-            # the cached canonical mesh via LBS skinning.
+            # Run Fauna with canonical topology (skips DMTet, LBS skinning only)
             image_256 = fauna.load_image(rgb_path)
-            if not canonical_initialized:
-                outputs = fauna.infer(image_256)
-                canonical_initialized = True
-            else:
-                outputs = fauna.infer_with_canonical(image_256)
-
-            # Build reference positions on first successful inference
-            if ref_positions is None:
-                prior = outputs["prior_shape"]
-                ref_v, ref_f, _ = subdivide_mesh(
-                    prior.v_pos[0], prior.t_pos_idx[0], levels=subdivide_levels
-                )
-                ref_positions = ref_v
-                print(
-                    f"  Canonical mesh: {prior.v_pos[0].shape[0]} vertices "
-                    f"({ref_positions.shape[0]} after subdivision, "
-                    f"{ref_f.shape[0]} faces)"
-                )
+            outputs = fauna.infer_with_canonical(image_256)
 
             # Load high-res original
             highres_img = load_highres_image(highres_path, device=fauna.device)

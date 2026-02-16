@@ -133,12 +133,55 @@ class FaunaInference:
         return tensor.to(self.device)
 
     @torch.no_grad()
-    def infer(self, image: torch.Tensor) -> dict[str, Any]:
-        """Run Fauna inference on an image.
+    def encode_shape_embedding(self, image: torch.Tensor) -> torch.Tensor:
+        """Encode a single image to its shape embedding vector.
 
-        On first call, caches the prior_shape as the canonical mesh topology.
-        Use infer_with_canonical() for subsequent images to ensure all outputs
-        share the same mesh topology.
+        Runs the frozen ViT encoder + memory bank lookup. Does NOT run DMTet
+        or any mesh generation. Cheap (~20ms per image).
+
+        Args:
+            image: Preprocessed image [B, T, C, H, W] from load_image().
+
+        Returns:
+            Per-image shape embedding, shape (B, 128).
+        """
+        model = self.model
+        images = image.reshape(-1, *image.shape[2:])  # [B*T, C, H, W]
+        images_in = images * 2 - 1  # scale to [-1, 1] for ViT
+
+        global_feat = model.netBase.forward_frozen_ViT(
+            images_in, model.netInstance.netEncoder
+        )
+        # retrieve_memory_bank: cosine lookup into learned bank (60 × 128),
+        # returns weighted sum of bank slots per image.
+        # The `batch` parameter is unused — only batch_features matter.
+        _, embeddings, _ = model.netBase.retrieve_memory_bank(global_feat, [image])
+        return embeddings  # (B, 128)
+
+    @torch.no_grad()
+    def build_canonical(self, embedding: torch.Tensor):
+        """Generate canonical mesh from a shape embedding and cache it.
+
+        Runs DMTet once with the given embedding (typically the mean of
+        per-image embeddings from encode_shape_embedding).
+
+        Args:
+            embedding: Shape embedding vector, shape (128,).
+
+        Returns:
+            The canonical prior_shape mesh.
+        """
+        model = self.model
+        self._canonical_prior = model.netBase.netShape.getMesh(
+            total_iter=self._total_iter,
+            jitter_grid=False,
+            feats=embedding,
+        )
+        return self._canonical_prior
+
+    @torch.no_grad()
+    def infer(self, image: torch.Tensor) -> dict[str, Any]:
+        """Run full Fauna inference on an image.
 
         Returns:
             Dictionary containing shape, prior_shape, pose, mvp, w2c, campos,
@@ -152,13 +195,6 @@ class FaunaInference:
             batch=[image],
             bank_enc=model.netInstance.netEncoder,
         )
-
-        # Cache canonical mesh topology on first call.
-        # DMTet's marching step can produce different vertex counts across
-        # calls (SDF conditioned on per-image memory bank embedding), so we
-        # lock topology from the first inference.
-        if self._canonical_prior is None:
-            self._canonical_prior = prior_shape
 
         (
             shape,
@@ -200,7 +236,7 @@ class FaunaInference:
     def infer_with_canonical(self, image: torch.Tensor) -> dict[str, Any]:
         """Run inference using the cached canonical mesh topology.
 
-        Must call infer() first to establish the canonical prior_shape.
+        Must call build_canonical() first to establish the prior_shape.
         Skips netBase (DMTet) entirely — only runs the instance predictor
         (encoder → pose → articulation/skinning) with the cached canonical
         mesh. The returned shape has identical face topology to the cached
@@ -211,7 +247,7 @@ class FaunaInference:
         """
         if self._canonical_prior is None:
             raise RuntimeError(
-                "No canonical mesh cached. Call infer() first to establish topology."
+                "No canonical mesh cached. Call build_canonical() first."
             )
 
         model = self.model
