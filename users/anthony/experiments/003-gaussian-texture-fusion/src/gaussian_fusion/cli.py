@@ -54,10 +54,12 @@ def extract_cli(
     # Initialize Fauna (lazy — loads on first use)
     fauna = FaunaInference(checkpoint)
 
-    # Build reference positions once from first available image.
-    # All per-image meshes share the same face topology (DMTet connectivity),
-    # so subdivision produces matching vertex indices across all images.
+    # Fixed-topology pipeline: cache the canonical mesh from the first
+    # inference, then use infer_with_canonical() for all subsequent images.
+    # This bypasses DMTet's per-image marching (which produces variable vertex
+    # counts) and instead deforms the cached canonical mesh via LBS skinning.
     ref_positions = None
+    canonical_initialized = False
 
     for ind_dir in individual_dirs:
         identity = ind_dir.name
@@ -91,9 +93,16 @@ def extract_cli(
                 print(f"  Warning: no high-res image for {image_id}, skipping")
                 continue
 
-            # Run Fauna on 256x256 prepared image
+            # Run Fauna on 256x256 prepared image.
+            # First call: full infer() to cache canonical mesh topology.
+            # Subsequent calls: infer_with_canonical() — skips DMTet, deforms
+            # the cached canonical mesh via LBS skinning.
             image_256 = fauna.load_image(rgb_path)
-            outputs = fauna.infer(image_256)
+            if not canonical_initialized:
+                outputs = fauna.infer(image_256)
+                canonical_initialized = True
+            else:
+                outputs = fauna.infer_with_canonical(image_256)
 
             # Build reference positions on first successful inference
             if ref_positions is None:
@@ -103,14 +112,15 @@ def extract_cli(
                 )
                 ref_positions = ref_v
                 print(
-                    f"  Reference mesh: {ref_positions.shape[0]} vertices, "
-                    f"{ref_f.shape[0]} faces"
+                    f"  Canonical mesh: {prior.v_pos[0].shape[0]} vertices "
+                    f"({ref_positions.shape[0]} after subdivision, "
+                    f"{ref_f.shape[0]} faces)"
                 )
 
             # Load high-res original
             highres_img = load_highres_image(highres_path, device=fauna.device)
 
-            # Extract vertex colors (direct vertex indexing, no NN transfer)
+            # Extract vertex colors (direct vertex indexing, canonical topology)
             result = extract_vertex_colors(
                 outputs,
                 highres_img,

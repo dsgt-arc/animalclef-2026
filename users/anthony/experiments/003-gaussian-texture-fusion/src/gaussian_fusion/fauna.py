@@ -38,6 +38,7 @@ class FaunaInference:
 
         self._model = None
         self._ctx = None
+        self._canonical_prior = None
 
     def _setup_fauna_path(self):
         """Add Fauna to Python path."""
@@ -135,6 +136,10 @@ class FaunaInference:
     def infer(self, image: torch.Tensor) -> dict[str, Any]:
         """Run Fauna inference on an image.
 
+        On first call, caches the prior_shape as the canonical mesh topology.
+        Use infer_with_canonical() for subsequent images to ensure all outputs
+        share the same mesh topology.
+
         Returns:
             Dictionary containing shape, prior_shape, pose, mvp, w2c, campos,
             texture_pred, im_features, deform, all_arti_params, light, etc.
@@ -147,6 +152,13 @@ class FaunaInference:
             batch=[image],
             bank_enc=model.netInstance.netEncoder,
         )
+
+        # Cache canonical mesh topology on first call.
+        # DMTet's marching step can produce different vertex counts across
+        # calls (SDF conditioned on per-image memory bank embedding), so we
+        # lock topology from the first inference.
+        if self._canonical_prior is None:
+            self._canonical_prior = prior_shape
 
         (
             shape,
@@ -182,6 +194,61 @@ class FaunaInference:
             "light": light,
             "class_vector": class_vector,
             "dino_pred": dino_pred,
+        }
+
+    @torch.no_grad()
+    def infer_with_canonical(self, image: torch.Tensor) -> dict[str, Any]:
+        """Run inference using the cached canonical mesh topology.
+
+        Must call infer() first to establish the canonical prior_shape.
+        Skips netBase (DMTet) entirely — only runs the instance predictor
+        (encoder → pose → articulation/skinning) with the cached canonical
+        mesh. The returned shape has identical face topology to the cached
+        prior, with per-image LBS deformation applied.
+
+        Returns:
+            Dictionary with shape, prior_shape, mvp, w2c, campos, etc.
+        """
+        if self._canonical_prior is None:
+            raise RuntimeError(
+                "No canonical mesh cached. Call infer() first to establish topology."
+            )
+
+        model = self.model
+
+        # Run only netInstance with the cached canonical mesh.
+        # netBase is skipped — we don't need a fresh DMTet mesh.
+        # The instance predictor runs: encoder → pose → articulation(skinning).
+        # Skinning moves vertices but preserves face connectivity, so the
+        # returned shape has the exact same topology as _canonical_prior.
+        (
+            shape,
+            pose_raw,
+            pose,
+            mvp,
+            w2c,
+            campos,
+            texture_pred,
+            im_features,
+            deform,
+            all_arti_params,
+            light,
+            forward_aux,
+        ) = model.netInstance(
+            image,
+            self._canonical_prior,
+            self._epoch,
+            self._total_iter,
+            is_training=False,
+        )
+
+        return {
+            "shape": shape,
+            "prior_shape": self._canonical_prior,
+            "mvp": mvp,
+            "w2c": w2c,
+            "campos": campos,
+            "all_arti_params": all_arti_params,
         }
 
     def save_mesh_obj(
