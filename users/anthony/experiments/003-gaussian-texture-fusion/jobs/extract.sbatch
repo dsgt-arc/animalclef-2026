@@ -73,7 +73,7 @@ if [ -n "$INDIVIDUAL" ]; then
 fi
 
 # Phase 0: Build consensus canonical mesh (if not already done)
-CANONICAL="artifacts/canonical.npz"
+CANONICAL="artifacts/raw/canonical.npz"
 if [ ! -f "$CANONICAL" ]; then
     echo ""
     echo "=== Phase 0: Build Consensus Canonical Mesh ==="
@@ -95,17 +95,19 @@ uv run gf-extract \
     --prepared-dir "${prepared_dir}" \
     --highres-root "${CZECHLYNX_ROOT}" \
     --canonical "${CANONICAL}" \
-    --output artifacts/surfels/ \
+    --output artifacts/raw/surfels/ \
     --checkpoint "${fauna_checkpoint}" \
     --metadata-csv "${CZECHLYNX_ROOT}/metadata.csv" \
+    --no-color-norm \
+    --force \
     $INDIVIDUAL_FLAG
 
 # Phase 2: Fuse
 echo ""
 echo "=== Phase 2: Gaussian Surfel Fusion ==="
 uv run gf-fuse \
-    --input artifacts/surfels/ \
-    --output artifacts/merged/ \
+    --input artifacts/raw/surfels/ \
+    --output artifacts/processed/merged/ \
     --canonical "${CANONICAL}"
 
 echo ""
@@ -115,6 +117,6 @@ date
 echo ""
 echo "Outputs:"
 echo "  - Canonical mesh: ${CANONICAL}"
-echo "  - Surfels: artifacts/surfels/"
-echo "  - Fused: artifacts/merged/"
-ls -lh artifacts/merged/*.npz 2>/dev/null || echo "  (no merged files found)"
+echo "  - Surfels: artifacts/raw/surfels/"
+echo "  - Fused: artifacts/processed/merged/"
+ls -lh artifacts/processed/merged/*.npz 2>/dev/null || echo "  (no merged files found)"

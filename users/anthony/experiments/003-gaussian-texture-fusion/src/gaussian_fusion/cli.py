@@ -49,7 +49,7 @@ def load_canonical(path: Path) -> dict:
 def canonical_cli(
     prepared_dir: Path = typer.Option(..., help="Prepared 256x256 images directory"),
     output: Path = typer.Option(
-        "artifacts/canonical.npz", help="Output path for canonical mesh .npz"
+        "artifacts/raw/canonical.npz", help="Output path for canonical mesh .npz"
     ),
     checkpoint: Path = typer.Option(..., help="Fauna checkpoint path (absolute)"),
     individuals: str = typer.Option(
@@ -118,10 +118,10 @@ def extract_cli(
         ..., help="CzechLynx dataset root with originals"
     ),
     canonical: Path = typer.Option(
-        "artifacts/canonical.npz", help="Canonical mesh from gf-canonical"
+        "artifacts/raw/canonical.npz", help="Canonical mesh from gf-canonical"
     ),
     output: Path = typer.Option(
-        "artifacts/surfels", help="Output directory for surfel .npz files"
+        "artifacts/raw/surfels", help="Output directory for surfel .npz files"
     ),
     checkpoint: Path = typer.Option(..., help="Fauna checkpoint path (absolute)"),
     metadata_csv: Path = typer.Option(
@@ -131,6 +131,9 @@ def extract_cli(
         "", help="Comma-separated individual IDs to process (empty = all)"
     ),
     subdivide_levels: int = typer.Option(2, help="Loop subdivision depth"),
+    no_color_norm: bool = typer.Option(
+        False, help="Disable affine color normalization"
+    ),
     force: bool = typer.Option(False, help="Re-process even if _surfel_done exists"),
 ):
     """Extract surfels from high-res images via Fauna + nvdiffrast.
@@ -290,7 +293,7 @@ def extract_cli(
 
             # Build color normalization function
             color_norm_fn = None
-            if ref_mean is not None:
+            if ref_mean is not None and not no_color_norm:
                 src_mean, src_std, _ = image_stats[image_id]
 
                 def color_norm_fn(
@@ -333,13 +336,13 @@ def extract_cli(
 
 def fuse_cli(
     input: Path = typer.Option(
-        "artifacts/surfels", help="Input directory with surfel .npz files"
+        "artifacts/raw/surfels", help="Input directory with surfel .npz files"
     ),
     output: Path = typer.Option(
-        "artifacts/merged", help="Output directory for fused .npz files"
+        "artifacts/processed/merged", help="Output directory for fused .npz files"
     ),
     canonical: Path = typer.Option(
-        "artifacts/canonical.npz", help="Canonical mesh from gf-canonical"
+        "artifacts/raw/canonical.npz", help="Canonical mesh from gf-canonical"
     ),
     sigma: float = typer.Option(0.005, help="Gaussian kernel bandwidth"),
     k_neighbors: int = typer.Option(32, help="Number of nearest surfels per vertex"),
@@ -402,10 +405,10 @@ def fuse_cli(
 def render_cli(
     merged_dir: Path = typer.Option(..., help="Directory with merged .npz files"),
     output: Path = typer.Option(
-        "artifacts/renders", help="Output directory for rendered images"
+        "artifacts/output/renders", help="Output directory for rendered images"
     ),
     canonical: Path = typer.Option(
-        "artifacts/canonical.npz", help="Canonical mesh from gf-canonical"
+        "artifacts/raw/canonical.npz", help="Canonical mesh from gf-canonical"
     ),
     resolution: int = typer.Option(512, help="Per-view render resolution"),
     subdivide_levels: int = typer.Option(2, help="Must match extract phase"),
@@ -459,6 +462,94 @@ def render_cli(
 
 
 # ---------------------------------------------------------------------------
+# gf-render-surfels
+# ---------------------------------------------------------------------------
+
+
+def render_surfels_cli(
+    surfels_dir: Path = typer.Option(
+        "artifacts/raw/surfels", help="Directory with surfel .npz files"
+    ),
+    output: Path = typer.Option(
+        "artifacts/output/renders_surfels", help="Output directory for rendered images"
+    ),
+    resolution: int = typer.Option(512, help="Per-view render resolution"),
+    point_size: int = typer.Option(3, help="Splat radius in pixels (scatter mode)"),
+    pytorch3d: bool = typer.Option(
+        False, help="Use PyTorch3D PointsRenderer (alpha-composited splatting)"
+    ),
+    radius: float = typer.Option(0.0, help="PyTorch3D splat radius (0 = auto)"),
+    points_per_pixel: int = typer.Option(8, help="PyTorch3D max points per pixel"),
+):
+    """Render surfel point clouds directly — no vertex fusion, no spatial blur."""
+    import torch
+
+    from .extract import linear_to_srgb, load_surfels
+    from .render import save_render
+
+    individual_dirs = sorted(d for d in surfels_dir.iterdir() if d.is_dir())
+    print(f"Found {len(individual_dirs)} individuals to render")
+
+    for ind_dir in individual_dirs:
+        identity = ind_dir.name
+        npz_files = sorted(ind_dir.glob("*.npz"))
+
+        if not npz_files:
+            print(f"No surfel files for {identity}, skipping")
+            continue
+
+        print(f"\nRendering {identity}: {len(npz_files)} surfel clouds")
+
+        # Concatenate all surfel clouds
+        all_pos = []
+        all_color = []
+
+        for path in npz_files:
+            cloud = load_surfels(path)
+            if cloud.canonical_pos.shape[0] == 0:
+                continue
+            all_pos.append(cloud.canonical_pos)
+            all_color.append(cloud.color)  # linear RGB
+
+        if not all_pos:
+            print("  No valid surfels, skipping")
+            continue
+
+        positions = torch.from_numpy(np.concatenate(all_pos, axis=0)).cuda()
+        colors_linear = torch.from_numpy(np.concatenate(all_color, axis=0)).cuda()
+        colors_srgb = linear_to_srgb(colors_linear).clamp(0, 1)
+
+        print(f"  Total surfels: {positions.shape[0]:,}")
+
+        if pytorch3d:
+            from .render import render_surfel_multiview_grid_pytorch3d
+
+            r = radius if radius > 0 else None
+            grid = render_surfel_multiview_grid_pytorch3d(
+                positions,
+                colors_srgb,
+                resolution=resolution,
+                radius=r,
+                points_per_pixel=points_per_pixel,
+            )
+        else:
+            from .render import render_surfel_multiview_grid
+
+            grid = render_surfel_multiview_grid(
+                positions,
+                colors_srgb,
+                resolution=resolution,
+                point_size=point_size,
+            )
+
+        out_path = output / identity / "MULTIVIEW.png"
+        save_render(grid, out_path)
+        print(f"  Saved: {out_path}")
+
+    print("\nRendering complete.")
+
+
+# ---------------------------------------------------------------------------
 # Typer entry point wrappers (required for pyproject.toml [project.scripts])
 # ---------------------------------------------------------------------------
 
@@ -477,3 +568,7 @@ def fuse_main():
 
 def render_main():
     typer.run(render_cli)
+
+
+def render_surfels_main():
+    typer.run(render_surfels_cli)

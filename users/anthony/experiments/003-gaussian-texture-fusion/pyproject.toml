@@ -34,6 +34,7 @@ gf-canonical = "gaussian_fusion.cli:canonical_main"
 gf-extract = "gaussian_fusion.cli:extract_main"
 gf-fuse = "gaussian_fusion.cli:fuse_main"
 gf-render = "gaussian_fusion.cli:render_main"
+gf-render-surfels = "gaussian_fusion.cli:render_surfels_main"
 
 [tool.uv.sources]
 wildlife-tools = { git = "https://github.com/WildlifeDatasets/wildlife-tools" }

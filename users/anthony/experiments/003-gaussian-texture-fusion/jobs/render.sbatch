@@ -25,10 +25,6 @@ nvidia-smi
 echo ""
 
 # Setup paths
-repo_root=$(git rev-parse --show-toplevel)
-fauna_checkpoint="${repo_root}/vendor/3DAnimals/results/fauna/pretrained_fauna/pretrained_fauna.pth"
-prepared_dir="${repo_root}/users/anthony/experiments/002-lynx-texture-stitching/artifacts/prepared"
-
 export UV_PROJECT_ENVIRONMENT="${TMPDIR}/.venv"
 export UV_LINK_MODE=copy
 
@@ -37,17 +33,14 @@ uv sync
 
 echo "Installing nvdiffrast..."
 uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" --no-build-isolation git+https://github.com/NVlabs/nvdiffrast
-echo "Installing pytorch3d..."
-uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" --no-build-isolation git+https://github.com/facebookresearch/pytorch3d.git
 echo ""
 
-# Render
+# Render (no Fauna needed — loads canonical mesh directly from npz)
 echo "=== Phase 3: Render Multiview Grids ==="
 uv run gf-render \
-    --merged-dir artifacts/merged/ \
-    --output artifacts/renders/ \
-    --checkpoint "${fauna_checkpoint}" \
-    --prepared-dir "${prepared_dir}" \
+    --merged-dir artifacts/processed/merged/ \
+    --output artifacts/output/renders/ \
+    --canonical artifacts/raw/canonical.npz \
     --resolution 512
 
 echo ""
@@ -56,4 +49,4 @@ date
 
 echo ""
 echo "Outputs:"
-ls -lh artifacts/renders/*/MULTIVIEW.png 2>/dev/null || echo "  (no renders found)"
+ls -lh artifacts/output/renders/*/MULTIVIEW.png 2>/dev/null || echo "  (no renders found)"
