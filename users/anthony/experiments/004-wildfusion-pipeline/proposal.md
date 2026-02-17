@@ -43,22 +43,110 @@ lookup.
 |-----------|---------|
 | Data | AnimalCLEF2026 competition data |
 | Compute | 1x RTX 6000, ~4 hours |
-| Dependencies | wildlife-tools, timm, hdbscan |
-| Code | Single CLI module (~150 lines) |
+| Dependencies | wildlife-tools, timm, hdbscan, luigi |
+| Code | Luigi task DAG (7 task modules + CLI) |
 
 ### Pipeline
 
+The pipeline is implemented as a Luigi task DAG with per-artifact caching.
+Changing cheap parameters (threshold, min_cluster_size) only reruns clustering
+(seconds), not feature extraction (minutes). With `--workers 5`, all per-extractor
+tasks run in parallel.
+
+**Extractors**: 1 global (MegaDescriptor-L-384) + 4 local (SuperPoint, DISK,
+ALIKED, SIFT + LightGlue). Calibration via isotonic regression when training
+data is available.
+
+#### Task DAG
+
 ```
-metadata.csv
-    │
-    ├── per species:
-    │   ├── build WildFusion (global + 4 local pipelines)
-    │   ├── if train data: fit isotonic calibration
-    │   ├── compute NxN similarity matrix
-    │   ├── similarity → distance → HDBSCAN
-    │   └── assign singleton clusters to noise
-    │
-    └── submission.csv (image_id, cluster)
+ExtractFeatures(species, extractor, split)
+ │  5 extractors x 2 splits = 10 tasks per species (GPU, minutes each)
+ │  Saves FeatureDataset pickle per extractor/split.
+ │
+ ├───────────────────────────┐
+ │                           │
+ │                  FitExtractorCalibration(species, extractor)
+ │                   │  1 per extractor, only for species with train data
+ │                   │  Splits train 80/20 by identity, fits isotonic calibration.
+ │                   │
+ ├───────────────────┤
+ │                   │
+ComputePriorityPairs(species, B)
+ │  Uncalibrated MegaDescriptor cosine similarity → top-B shortlist.
+ │  Shared across all extractors (runs once per species).
+ │                   │
+ ├───────────────────┤
+ │                   │
+ComputeExtractorScores(species, extractor, B)
+ │  5 tasks per species (parallelizable with --workers)
+ │  Scores shortlisted pairs with one calibrated pipeline.
+ │  Saves per-extractor .npy score matrices.
+ │
+ComputeFusedSimilarity(species, B)
+ │  Averages 5 per-extractor score matrices → fused .npy.
+ │  Saves metadata (test_image_ids, train_identities).
+ │  CPU-only, seconds.
+ │
+GalleryMatchAndCluster(species, threshold, min_cluster_size, B)
+ │  Gallery match (if train) → HDBSCAN cluster remainder.
+ │  Outputs per-species submission CSV. CPU-only, seconds.
+ │  ** Changing threshold/min_cluster_size only reruns from here. **
+ │
+MergeSubmission(threshold, min_cluster_size, B)
+    Concatenates 4 per-species CSVs → submission.csv
+```
+
+#### Artifacts
+
+```
+artifacts/
+  submission.csv
+  LynxID2025/                                    # species with train data
+    features/{extractor}_{split}.pkl             # 10 files (5 extractors x 2 splits)
+    calibration/{extractor}.pkl                  # 5 files
+    similarity/priority_pairs_{pair}_B20.pkl     # 2 files (test_test, test_train)
+    similarity/{extractor}_{pair}_B20.npy        # 10 files (5 extractors x 2 pairs)
+    similarity/fused_{pair}_B20.npy              # 2 files
+    similarity/metadata_B20.pkl                  # 1 file
+    results/submission_t0.5_mcs2_B20.csv         # 1 file
+  TexasHornedLizards/                            # discovery-only species
+    features/{extractor}_test.pkl                # 5 files (no train)
+    similarity/priority_pairs_test_test_B20.pkl  # 1 file
+    similarity/{extractor}_test_test_B20.npy     # 5 files
+    similarity/fused_test_test_B20.npy           # 1 file
+    similarity/metadata_B20.pkl                  # 1 file
+    results/submission_t0.5_mcs2_B20.csv         # 1 file
+```
+
+#### Module Layout
+
+```
+src/wildfusion_pipeline/
+  cli.py                 # Typer CLI wrapping luigi.build()
+  tasks/
+    base.py              # BaseTask, constants (SPECIES_WITH_TRAIN, ALL_SPECIES, EXTRACTOR_NAMES)
+    builders.py          # LOCAL_EXTRACTORS, build_extractor, build_matcher, build_pipeline
+    extract.py           # ExtractFeatures
+    calibrate.py         # FitExtractorCalibration
+    similarity.py        # ComputePriorityPairs, ComputeExtractorScores, ComputeFusedSimilarity
+    cluster.py           # GalleryMatchAndCluster, gallery_match, cluster_similarity
+    submission.py        # MergeSubmission
+```
+
+#### CLI Usage
+
+```bash
+# Per-species (submit 4 SLURM jobs in parallel):
+for sp in LynxID2025 SalamanderID2025 SeaTurtleID2022 TexasHornedLizards; do
+    sbatch --job-name="wf-$sp" jobs/run-species.sbatch "$sp"
+done
+
+# After all complete, merge:
+uv run wf-run merge --data-root ~/scratch/animalclef-2026/data/animal-clef-2026
+
+# Re-cluster with different threshold (seconds, no re-extraction):
+uv run wf-run species LynxID2025 --data-root ... --threshold 0.3
 ```
 
 ### Variables
@@ -101,3 +189,4 @@ metadata.csv
 - **Builds on**: [WildFusion paper](../../../docs/references/literature/2026-01-02-wildfusion-calibrated-similarity-fusion.md)
 - **Baseline**: [AnimalCLEF2026 starter notebook](../../../docs/references/kaggle/animalclef2026-starter-notebook.md)
 - **Could combine with**: SAM3 segmentation masks, fine-tuned models
+- **Future**: [MambaGlue](https://github.com/vulus98/MambaGlue) as LightGlue replacement — SSM-based matcher with linear complexity, should be faster for large pair counts

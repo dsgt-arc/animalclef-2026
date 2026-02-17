@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 
-from wildfusion_pipeline.cli import cluster_similarity, gallery_match
+from wildfusion_pipeline.tasks.cluster import cluster_similarity, gallery_match
 
 
 class TestClusterSimilarity:
