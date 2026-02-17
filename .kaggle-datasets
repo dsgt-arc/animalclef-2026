@@ -1,0 +1,9 @@
+# Kaggle asset manifest (analogous to .gitmodules)
+#
+# Datasets:  kaggle datasets download -p <path> --unzip <slug>
+# Notebooks: kaggle kernels pull -p <path> -m <slug>
+
+[notebook "animalclef2026-starter-notebook"]
+	slug = picekl/animalclef2026-starter-notebook
+	path = vendor/kaggle/notebooks/animalclef2026-starter-notebook
+	votes = 24

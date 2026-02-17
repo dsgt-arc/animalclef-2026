@@ -208,6 +208,9 @@ __marimo__/
 
 uv.lock
 
+# Vendored Kaggle notebooks/datasets (pulled via kaggle CLI, not checked in)
+vendor/kaggle/
+
 **/artifacts/logs/
 **/artifacts/*.err
 **/artifacts/*.out
