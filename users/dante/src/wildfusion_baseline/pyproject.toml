@@ -1,13 +1,23 @@
 [project]
-name = "wildfusion-baseline"
+name = "animalclef-2026"
 version = "0.1.0"
-description = "Add your description here"
+description = "Dante's workspace"
 readme = "README.md"
-requires-python = ">=3.14"
-dependencies = [
-    "typer>=0.21.1",
-    "wildlife-tools",
+authors = [
+  { name = "Danté Evangelista", email = "devangelista8@gatech.edu" }
 ]
-
-[tool.uv.sources]
-wildlife-tools = { git = "https://github.com/WildlifeDatasets/wildlife-tools" }
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.4.2",
+    "opencv-python>=4.13.0.92",
+    "pandas>=3.0.0",
+    "scikit-learn>=1.8.0",
+    "scipy>=1.17.0",
+    "timm>=1.0.24",
+    "torch>=2.10.0",
+    "torchvision>=0.25.0",
+    "tqdm>=4.67.3",
+    "typer>=0.23.2",
+    "wildlife-datasets>=1.0.8",
+    "wildlife-tools>=0.0.2",
+]

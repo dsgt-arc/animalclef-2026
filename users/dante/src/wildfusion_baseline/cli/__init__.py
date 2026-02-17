@@ -1,13 +1,8 @@
 from .app import app
-from . import fusion, knn, list_combinations, sam3_masks, summarize, tune_mu, validate
+from . import show_commands, knn
 
-__all__ = [
+__init__ = [
     "app",
-    "fusion", 
-    "knn", 
-    "list_combinations", 
-    "sam3_masks",
-    "summarize", 
-    "tune_mu", 
-    "validate",
-    ]
+    "knn",
+    "show_commands",
+]

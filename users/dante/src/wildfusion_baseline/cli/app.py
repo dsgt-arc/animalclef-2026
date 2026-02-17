@@ -1,3 +1,3 @@
 import typer
 
-app = typer.Typer(help="WildFusion + WildlifeDatasets ReID Pipeline (Baseline)")
+app = typer.Typer(help="Wildfusion + WildlifeDatasets ReID Pipeline CLI")
