@@ -1,0 +1,5 @@
+# Job logs
+logs/*.out
+
+# Artifacts (large binary outputs)
+artifacts/
