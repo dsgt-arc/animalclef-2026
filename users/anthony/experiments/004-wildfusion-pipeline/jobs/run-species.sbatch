@@ -4,7 +4,7 @@
 #SBATCH -N1 -n1 --cpus-per-task=8 --mem-per-cpu=8G
 #SBATCH --gres=gpu:1
 #SBATCH -p gpu-rtx6000
-#SBATCH -t240 -qembers
+#SBATCH -t960 -qinferno
 #SBATCH --output=logs/run-%x-%j.out
 
 # Usage:
@@ -67,7 +67,7 @@ echo ""
 # CPU tasks (calibration, fusion, clustering) run in parallel.
 echo "=== Running WildFusion: $SPECIES ==="
 uv run wf-run species "$SPECIES" --data-root "$DATA_DIR" --artifact-root "$ARTIFACTS_DIR" \
-    --num-shards 10 --workers "${SLURM_CPUS_PER_TASK:-8}"
+    --workers "${SLURM_CPUS_PER_TASK:-8}"
 
 echo ""
 echo "=== Complete: $SPECIES ==="

@@ -17,6 +17,7 @@ dependencies = [
     "scikit-learn",
     "hdbscan",
     "luigi",
+    "pyyaml",
     "pytest",
 ]
 

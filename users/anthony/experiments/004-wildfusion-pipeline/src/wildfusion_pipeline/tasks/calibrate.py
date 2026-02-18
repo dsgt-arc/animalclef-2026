@@ -29,15 +29,31 @@ def _slice_feature_dataset(fd, mask):
 
 
 def _split_cal_val(train_fd):
-    """Split train FeatureDataset into cal (80%) and val (20%) by identity."""
-    identities = train_fd.metadata["identity"].unique()
-    rng = np.random.default_rng(42)
-    rng.shuffle(identities)
-    split_idx = int(0.8 * len(identities))
-    cal_ids = set(identities[:split_idx])
+    """Split train FeatureDataset into cal (80%) and val (20%) by stratified image sampling.
 
-    cal_mask = train_fd.metadata["identity"].isin(cal_ids).values
-    val_mask = ~cal_mask
+    Splits images within each identity so both halves share identities,
+    ensuring positive matches (same-identity pairs) exist across splits.
+
+    Identities with only 1 image go entirely to cal. This is intentional:
+    singletons cannot contribute positive pairs in val (no second image to
+    match), so they are only useful as gallery candidates in the cal set.
+    Identities with 2 images get 1 in each split (max(1, int(0.8*2)) = 1).
+    """
+    rng = np.random.default_rng(42)
+    cal_indices = []
+    val_indices = []
+
+    for identity, group in train_fd.metadata.groupby("identity"):
+        idx = group.index.to_numpy().copy()
+        rng.shuffle(idx)
+        split = max(1, int(0.8 * len(idx)))
+        cal_indices.extend(idx[:split])
+        val_indices.extend(idx[split:])
+
+    cal_mask = np.zeros(len(train_fd.metadata), dtype=bool)
+    val_mask = np.zeros(len(train_fd.metadata), dtype=bool)
+    cal_mask[cal_indices] = True
+    val_mask[val_indices] = True
 
     return _slice_feature_dataset(train_fd, cal_mask), _slice_feature_dataset(
         train_fd, val_mask

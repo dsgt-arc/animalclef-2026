@@ -1,0 +1,21 @@
+# Per-species pipeline configuration for AnimalCLEF2026.
+# CLI flags override these values when specified.
+
+defaults:
+  shortlist_B: 20
+  threshold: 0.5
+  min_cluster_size: 2
+  num_shards: 10
+
+species:
+  LynxID2025:
+    shortlist_B: 20
+
+  SalamanderID2025:
+    shortlist_B: 20
+
+  SeaTurtleID2022:
+    shortlist_B: 20
+
+  TexasHornedLizards:
+    shortlist_B: 274  # full matrix — small dataset, geometry matters

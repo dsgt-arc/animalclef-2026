@@ -23,9 +23,37 @@ def _get_priority_pairs(scores, B):
     return pairs
 
 
+def _mask_to_pairs(scores, pairs):
+    """Mask non-shortlisted cells to NaN.
+
+    Some matchers (CosineSimilarity) return dense matrices ignoring
+    the pairs argument. This ensures only shortlisted cells survive,
+    so that nanmean fusion treats all extractors uniformly -- only
+    shortlisted pairs contribute.
+    """
+    mask = np.full(scores.shape, False)
+    for i, j in pairs:
+        mask[i, j] = True
+    scores[~mask] = np.nan
+    return scores
+
+
 def _fuse_scores(all_scores):
-    """Average score matrices, replacing NaN (unscored pairs) with -inf."""
-    fused = np.mean(all_scores, axis=0)
+    """Normalize and average score matrices, ignoring NaN (unscored) pairs.
+
+    Each extractor's scores are min-max normalized to [0, 1] before averaging
+    so that all extractors contribute equally regardless of raw scale
+    (e.g., match counts 0-300 vs cosine 0-1).
+    """
+    normalized = []
+    for s in all_scores:
+        finite = s[np.isfinite(s)]
+        if len(finite) == 0 or finite.max() == finite.min():
+            normalized.append(s)
+        else:
+            norm = (s - finite.min()) / (finite.max() - finite.min())
+            normalized.append(norm)
+    fused = np.nanmean(normalized, axis=0)
     return np.where(np.isnan(fused), -np.inf, fused)
 
 
@@ -119,6 +147,11 @@ class ScoreExtractorShard(BaseTask):
 
     resources = {"gpu": 1}
 
+    # Calibration sharding is fixed at 10 to decouple it from scoring shards.
+    # Changing num_shards (scoring parallelism) should not invalidate the
+    # cached calibration model.
+    CAL_NUM_SHARDS = 10
+
     extractor_name = luigi.Parameter(description="Extractor name")
     shortlist_B = luigi.IntParameter(default=20, description="Top-B shortlist size")
     shard = luigi.IntParameter(description="Shard index (0-based)")
@@ -154,7 +187,7 @@ class ScoreExtractorShard(BaseTask):
                 artifact_root=self.artifact_root,
                 extractor_name=self.extractor_name,
                 shortlist_B=self.shortlist_B,
-                num_shards=self.num_shards,
+                num_shards=self.CAL_NUM_SHARDS,
             )
         return deps
 
@@ -204,6 +237,7 @@ class ScoreExtractorShard(BaseTask):
                 all_pairs = pickle.load(f)
             shard_pairs = [(i, j) for i, j in all_pairs if i in shard_set]
             scores = pipeline(test_fd, train_fd, pairs=shard_pairs)
+            scores = _mask_to_pairs(scores, shard_pairs)
             np.savez(
                 self.output()["test_train"].path,
                 indices=indices,
@@ -215,6 +249,7 @@ class ScoreExtractorShard(BaseTask):
             all_pairs = pickle.load(f)
         shard_pairs = [(i, j) for i, j in all_pairs if i in shard_set]
         scores = pipeline(test_fd, test_fd, pairs=shard_pairs)
+        scores = _mask_to_pairs(scores, shard_pairs)
         np.savez(
             self.output()["test_test"].path, indices=indices, scores=scores[indices]
         )

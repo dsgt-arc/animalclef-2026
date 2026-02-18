@@ -23,12 +23,19 @@ class MergeSubmission(luigi.Task):
     min_cluster_size = luigi.IntParameter(
         default=2, description="HDBSCAN min cluster size"
     )
-    shortlist_B = luigi.IntParameter(default=20, description="Top-B shortlist size")
-    num_shards = luigi.IntParameter(default=1, description="Number of scoring shards")
+    species_configs = luigi.DictParameter(
+        default={},
+        description="Per-species config dict: {species: {shortlist_B, num_shards, ...}}",
+    )
     species_list = luigi.ListParameter(
         default=ALL_SPECIES,
         description="Species to include in the merged submission",
     )
+
+    def _species_param(self, sp, key, default):
+        """Get a per-species parameter, falling back to default."""
+        cfg = dict(self.species_configs).get(sp, {})
+        return cfg.get(key, default)
 
     def requires(self):
         return {
@@ -38,8 +45,8 @@ class MergeSubmission(luigi.Task):
                 artifact_root=self.artifact_root,
                 threshold=self.threshold,
                 min_cluster_size=self.min_cluster_size,
-                shortlist_B=self.shortlist_B,
-                num_shards=self.num_shards,
+                shortlist_B=self._species_param(sp, "shortlist_B", 20),
+                num_shards=self._species_param(sp, "num_shards", 1),
             )
             for sp in self.species_list
         }

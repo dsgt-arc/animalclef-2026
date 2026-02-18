@@ -18,6 +18,8 @@ from wildfusion_pipeline.tasks.similarity import (
     ComputeExtractorScores,
     ComputeFusedSimilarity,
     _shard_indices,
+    _mask_to_pairs,
+    _fuse_scores,
 )
 from wildfusion_pipeline.tasks.cluster import GalleryMatchAndCluster
 from wildfusion_pipeline.tasks.submission import MergeSubmission
@@ -206,7 +208,13 @@ class TestOutputPaths:
 
     def test_merge_output(self):
         task = MergeSubmission(
-            threshold=0.5, min_cluster_size=2, shortlist_B=20, **COMMON
+            threshold=0.5,
+            min_cluster_size=2,
+            species_configs={
+                "LynxID2025": {"shortlist_B": 20, "num_shards": 10},
+                "TexasHornedLizards": {"shortlist_B": 274, "num_shards": 10},
+            },
+            **COMMON,
         )
         path = task.output().path
         assert path.endswith("submission.csv")
@@ -337,7 +345,33 @@ class TestDependencies:
         )
         cal = task.requires()["calibration"]
         assert int(cal.shortlist_B) == 20
-        assert int(cal.num_shards) == 10
+        # Calibration shards are fixed at CAL_NUM_SHARDS, independent of scoring shards
+        assert int(cal.num_shards) == ScoreExtractorShard.CAL_NUM_SHARDS
+
+    def test_calibration_shards_decoupled_from_scoring_shards(self):
+        """Changing num_shards should NOT change the calibration dependency."""
+        task1 = ScoreExtractorShard(
+            species="LynxID2025",
+            extractor_name="sift",
+            shortlist_B=20,
+            shard=0,
+            num_shards=5,
+            **COMMON,
+        )
+        task2 = ScoreExtractorShard(
+            species="LynxID2025",
+            extractor_name="sift",
+            shortlist_B=20,
+            shard=0,
+            num_shards=20,
+            **COMMON,
+        )
+        cal1 = task1.requires()["calibration"]
+        cal2 = task2.requires()["calibration"]
+        # Same calibration task regardless of scoring shard count
+        assert cal1.task_id == cal2.task_id
+        assert int(cal1.num_shards) == ScoreExtractorShard.CAL_NUM_SHARDS
+        assert int(cal2.num_shards) == ScoreExtractorShard.CAL_NUM_SHARDS
 
     def test_shard_no_train(self):
         task = ScoreExtractorShard(
@@ -437,9 +471,7 @@ class TestDependencies:
         assert int(dep.num_shards) == 10
 
     def test_merge_requires_all_species(self):
-        task = MergeSubmission(
-            threshold=0.5, min_cluster_size=2, shortlist_B=20, **COMMON
-        )
+        task = MergeSubmission(threshold=0.5, min_cluster_size=2, **COMMON)
         deps = task.requires()
         expected = set(ALL_SPECIES)
         assert set(deps.keys()) == expected
@@ -451,24 +483,30 @@ class TestDependencies:
         task = MergeSubmission(
             threshold=0.5,
             min_cluster_size=2,
-            shortlist_B=20,
             species_list=["LynxID2025", "TexasHornedLizards"],
             **COMMON,
         )
         deps = task.requires()
         assert set(deps.keys()) == {"LynxID2025", "TexasHornedLizards"}
 
-    def test_merge_propagates_num_shards(self):
+    def test_merge_propagates_per_species_config(self):
         task = MergeSubmission(
             threshold=0.5,
             min_cluster_size=2,
-            shortlist_B=20,
-            num_shards=10,
+            species_configs={
+                "LynxID2025": {"shortlist_B": 20, "num_shards": 10},
+                "TexasHornedLizards": {"shortlist_B": 274, "num_shards": 10},
+            },
             **COMMON,
         )
         deps = task.requires()
-        for dep in deps.values():
-            assert int(dep.num_shards) == 10
+        assert int(deps["LynxID2025"].shortlist_B) == 20
+        assert int(deps["LynxID2025"].num_shards) == 10
+        assert int(deps["TexasHornedLizards"].shortlist_B) == 274
+        assert int(deps["TexasHornedLizards"].num_shards) == 10
+        # Unconfigured species get defaults
+        assert int(deps["SalamanderID2025"].shortlist_B) == 20
+        assert int(deps["SalamanderID2025"].num_shards) == 1
 
 
 class TestParameterPropagation:
@@ -567,13 +605,11 @@ class TestParameterPropagation:
         task1 = MergeSubmission(
             threshold=0.5,
             min_cluster_size=2,
-            shortlist_B=20,
             **COMMON,
         )
         task2 = MergeSubmission(
             threshold=0.5,
             min_cluster_size=2,
-            shortlist_B=20,
             species_list=["LynxID2025"],
             **COMMON,
         )
@@ -716,3 +752,86 @@ class TestShardIndices:
             a_ids = {ids_a[i] for i in a_idx}
             b_ids = {ids_b[i] for i in b_idx}
             assert a_ids == b_ids
+
+
+class TestMaskToPairs:
+    """Verify _mask_to_pairs masks non-shortlisted cells to NaN."""
+
+    def test_only_pairs_survive(self):
+        """Non-shortlisted cells should be NaN after masking."""
+        scores = np.ones((4, 5))
+        pairs = [(0, 1), (1, 3), (2, 0)]
+        result = _mask_to_pairs(scores.copy(), pairs)
+        for i, j in pairs:
+            assert result[i, j] == 1.0
+        # All other cells should be NaN
+        mask = np.full((4, 5), True)
+        for i, j in pairs:
+            mask[i, j] = False
+        assert np.all(np.isnan(result[mask]))
+
+    def test_empty_pairs(self):
+        """With no pairs, everything should be NaN."""
+        scores = np.ones((3, 3))
+        result = _mask_to_pairs(scores.copy(), [])
+        assert np.all(np.isnan(result))
+
+    def test_preserves_original_values(self):
+        """Shortlisted cells should keep their original values, including NaN."""
+        scores = np.array([[0.5, 0.9], [np.nan, 0.3]])
+        pairs = [(0, 0), (0, 1), (1, 0), (1, 1)]
+        result = _mask_to_pairs(scores.copy(), pairs)
+        assert result[0, 0] == 0.5
+        assert result[0, 1] == 0.9
+        assert np.isnan(result[1, 0])  # was NaN, stays NaN
+        assert result[1, 1] == 0.3
+
+
+class TestFuseScores:
+    """Verify _fuse_scores normalizes and averages correctly."""
+
+    def test_single_extractor(self):
+        """Single extractor should be min-max normalized."""
+        scores = np.array([[0.0, 100.0], [50.0, np.nan]])
+        result = _fuse_scores([scores])
+        assert result[0, 0] == 0.0
+        assert result[0, 1] == 1.0
+        assert result[1, 0] == 0.5
+        assert result[1, 1] == -np.inf  # all-NaN -> -inf
+
+    def test_mixed_scales(self):
+        """Extractors at different scales should contribute equally after normalization."""
+        # Extractor A: cosine-like (0 to 1)
+        a = np.array([[0.0, 1.0], [0.5, np.nan]])
+        # Extractor B: count-like (0 to 300)
+        b = np.array([[0.0, 300.0], [150.0, np.nan]])
+        result = _fuse_scores([a, b])
+        # After normalization both are [0, 1, 0.5, nan] -- identical
+        assert result[0, 0] == 0.0
+        assert result[0, 1] == 1.0
+        assert result[1, 0] == 0.5
+        assert result[1, 1] == -np.inf
+
+    def test_all_nan_extractor(self):
+        """An all-NaN extractor should not affect the fusion result."""
+        a = np.array([[0.0, 1.0], [0.5, 0.8]])
+        b = np.full((2, 2), np.nan)
+        result = _fuse_scores([a, b])
+        # Only extractor A contributes
+        assert result[0, 0] == 0.0
+        assert result[0, 1] == 1.0
+
+    def test_constant_extractor_passthrough(self):
+        """Extractor with all-same finite values should pass through unchanged."""
+        a = np.array([[5.0, 5.0], [5.0, 5.0]])
+        result = _fuse_scores([a])
+        # min == max, so no normalization; raw values passed through
+        assert result[0, 0] == 5.0
+
+    def test_negative_inf_for_all_nan_cells(self):
+        """Cells that are NaN across all extractors should be -inf."""
+        a = np.array([[1.0, np.nan], [np.nan, 0.0]])
+        b = np.array([[0.5, np.nan], [np.nan, 0.5]])
+        result = _fuse_scores([a, b])
+        assert result[0, 1] == -np.inf
+        assert result[1, 0] == -np.inf

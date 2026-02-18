@@ -3,6 +3,7 @@
 import multiprocessing
 
 import typer
+import yaml
 import luigi
 from pathlib import Path
 
@@ -12,6 +13,18 @@ from pathlib import Path
 multiprocessing.set_start_method("spawn", force=True)
 
 app = typer.Typer(help="WildFusion clustering pipeline for AnimalCLEF2026.")
+
+# Default config path (next to pyproject.toml)
+_DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "species_config.yaml"
+
+
+def _load_species_config(config_path: Path, species_name: str) -> dict:
+    """Load per-species config, merging defaults with species overrides."""
+    with open(config_path) as f:
+        raw = yaml.safe_load(f)
+    defaults = raw.get("defaults", {})
+    overrides = raw.get("species", {}).get(species_name, {})
+    return {**defaults, **overrides}
 
 
 def _build(tasks, workers: int):
@@ -36,11 +49,14 @@ def species(
     artifact_root: Path = typer.Option(
         Path("artifacts"), help="Artifact output directory"
     ),
-    shortlist_b: int = typer.Option(20, "--shortlist-B", help="Top-B shortlist size"),
-    threshold: float = typer.Option(0.5, help="Gallery matching threshold"),
-    min_cluster_size: int = typer.Option(2, help="HDBSCAN min cluster size"),
+    config: Path = typer.Option(
+        _DEFAULT_CONFIG, help="Species config YAML (per-species param overrides)"
+    ),
+    shortlist_b: int = typer.Option(None, "--shortlist-B", help="Top-B shortlist size"),
+    threshold: float = typer.Option(None, help="Gallery matching threshold"),
+    min_cluster_size: int = typer.Option(None, help="HDBSCAN min cluster size"),
     num_shards: int = typer.Option(
-        1,
+        None,
         "--num-shards",
         help="Number of shards for LightGlue scoring (crash recovery)",
     ),
@@ -50,19 +66,26 @@ def species(
 ):
     """Run full pipeline for one species (extract -> calibrate -> fuse -> cluster).
 
+    Parameters are resolved in order: CLI flags > species_config.yaml > built-in defaults.
     Luigi skips tasks whose outputs already exist, so re-running with a
     different --threshold only re-runs clustering (seconds, not minutes).
     """
     from .tasks.cluster import GalleryMatchAndCluster
 
+    cfg = _load_species_config(config, species_name)
+
     task = GalleryMatchAndCluster(
         species=species_name,
         data_root=str(data_root),
         artifact_root=str(artifact_root),
-        threshold=threshold,
-        min_cluster_size=min_cluster_size,
-        shortlist_B=shortlist_b,
-        num_shards=num_shards,
+        threshold=threshold if threshold is not None else cfg.get("threshold", 0.5),
+        min_cluster_size=min_cluster_size
+        if min_cluster_size is not None
+        else cfg.get("min_cluster_size", 2),
+        shortlist_B=shortlist_b
+        if shortlist_b is not None
+        else cfg.get("shortlist_B", 20),
+        num_shards=num_shards if num_shards is not None else cfg.get("num_shards", 1),
     )
     _build(task, workers)
 
@@ -73,31 +96,42 @@ def merge(
     artifact_root: Path = typer.Option(
         Path("artifacts"), help="Artifact output directory"
     ),
-    threshold: float = typer.Option(0.5, help="Gallery matching threshold"),
-    min_cluster_size: int = typer.Option(2, help="HDBSCAN min cluster size"),
-    shortlist_b: int = typer.Option(20, "--shortlist-B", help="Top-B shortlist size"),
-    num_shards: int = typer.Option(
-        1,
-        "--num-shards",
-        help="Number of shards for LightGlue scoring (crash recovery)",
+    config: Path = typer.Option(
+        _DEFAULT_CONFIG, help="Species config YAML (per-species param overrides)"
     ),
+    threshold: float = typer.Option(None, help="Gallery matching threshold"),
+    min_cluster_size: int = typer.Option(None, help="HDBSCAN min cluster size"),
     workers: int = typer.Option(
         4, help="Parallel Luigi workers (GPU tasks auto-serialize via resource lock)"
     ),
 ):
     """Merge per-species results into final submission.csv.
 
-    If per-species results don't exist yet, runs the full pipeline first.
+    Reads per-species shortlist_B and num_shards from config so each species
+    can have different settings. If per-species results don't exist yet, runs
+    the full pipeline first.
     """
     from .tasks.submission import MergeSubmission
+    from .tasks.base import ALL_SPECIES
+
+    cfg_all = {}
+    with open(config) as f:
+        raw = yaml.safe_load(f)
+    defaults = raw.get("defaults", {})
+    for sp in ALL_SPECIES:
+        overrides = raw.get("species", {}).get(sp, {})
+        cfg_all[sp] = {**defaults, **overrides}
 
     task = MergeSubmission(
         data_root=str(data_root),
         artifact_root=str(artifact_root),
-        threshold=threshold,
-        min_cluster_size=min_cluster_size,
-        shortlist_B=shortlist_b,
-        num_shards=num_shards,
+        threshold=threshold
+        if threshold is not None
+        else defaults.get("threshold", 0.5),
+        min_cluster_size=min_cluster_size
+        if min_cluster_size is not None
+        else defaults.get("min_cluster_size", 2),
+        species_configs=cfg_all,
     )
     _build(task, workers)
 
@@ -110,8 +144,11 @@ def shard(
     artifact_root: Path = typer.Option(
         Path("artifacts"), help="Artifact output directory"
     ),
-    shortlist_b: int = typer.Option(20, "--shortlist-B", help="Top-B shortlist size"),
-    num_shards: int = typer.Option(10, "--num-shards", help="Total number of shards"),
+    config: Path = typer.Option(
+        _DEFAULT_CONFIG, help="Species config YAML (per-species param overrides)"
+    ),
+    shortlist_b: int = typer.Option(None, "--shortlist-B", help="Top-B shortlist size"),
+    num_shards: int = typer.Option(None, "--num-shards", help="Total number of shards"),
     workers: int = typer.Option(
         4, help="Parallel Luigi workers (GPU tasks auto-serialize via resource lock)"
     ),
@@ -128,15 +165,21 @@ def shard(
     from .tasks.base import EXTRACTOR_NAMES
     from .tasks.similarity import ScoreExtractorShard
 
+    cfg = _load_species_config(config, species_name)
+
     tasks = [
         ScoreExtractorShard(
             species=species_name,
             data_root=str(data_root),
             artifact_root=str(artifact_root),
             extractor_name=name,
-            shortlist_B=shortlist_b,
+            shortlist_B=shortlist_b
+            if shortlist_b is not None
+            else cfg.get("shortlist_B", 20),
             shard=shard_index,
-            num_shards=num_shards,
+            num_shards=num_shards
+            if num_shards is not None
+            else cfg.get("num_shards", 10),
         )
         for name in EXTRACTOR_NAMES
     ]
