@@ -31,8 +31,7 @@ class ExtractFeatures(BaseTask):
         if split_df.empty:
             raise ValueError(f"No {self.split} data for {self.species} in metadata.csv")
 
-        load_label = str(self.split) == "train"
-        ds = WildlifeDataset(split_df, str(self.data_root), load_label=load_label)
+        ds = WildlifeDataset(split_df, str(self.data_root), load_label=True)
 
         extractor, transform = build_extractor(str(self.extractor_name))
         ds.transform = transform

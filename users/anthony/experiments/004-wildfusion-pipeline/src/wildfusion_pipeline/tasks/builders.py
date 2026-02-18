@@ -32,7 +32,7 @@ def build_extractor(name, device="cuda"):
         model = timm.create_model(
             "hf-hub:BVRA/MegaDescriptor-L-384", num_classes=0, pretrained=True
         )
-        extractor = DeepFeatures(model, device=device, batch_size=256)
+        extractor = DeepFeatures(model, device=device, batch_size=32)
         transform = T.Compose(
             [
                 T.Resize((384, 384)),

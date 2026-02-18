@@ -70,6 +70,7 @@ class GalleryMatchAndCluster(BaseTask):
         default=2, description="HDBSCAN min cluster size"
     )
     shortlist_B = luigi.IntParameter(default=20, description="Top-B shortlist size")
+    num_shards = luigi.IntParameter(default=1, description="Number of scoring shards")
 
     def requires(self):
         return ComputeFusedSimilarity(
@@ -77,13 +78,15 @@ class GalleryMatchAndCluster(BaseTask):
             data_root=self.data_root,
             artifact_root=self.artifact_root,
             shortlist_B=self.shortlist_B,
+            num_shards=self.num_shards,
         )
 
     def output(self):
         t = float(self.threshold)
         mcs = int(self.min_cluster_size)
         B = int(self.shortlist_B)
-        return self.output_path("results", f"submission_t{t}_mcs{mcs}_B{B}.csv")
+        ns = int(self.num_shards)
+        return self.output_path("results", f"submission_t{t}_mcs{mcs}_B{B}_ns{ns}.csv")
 
     def run(self):
         inputs = self.input()

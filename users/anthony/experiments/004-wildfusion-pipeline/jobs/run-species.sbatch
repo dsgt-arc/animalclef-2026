@@ -67,7 +67,7 @@ echo ""
 # CPU tasks (calibration, fusion, clustering) run in parallel.
 echo "=== Running WildFusion: $SPECIES ==="
 uv run wf-run species "$SPECIES" --data-root "$DATA_DIR" --artifact-root "$ARTIFACTS_DIR" \
-    --workers "${SLURM_CPUS_PER_TASK:-8}"
+    --num-shards 10 --workers "${SLURM_CPUS_PER_TASK:-8}"
 
 echo ""
 echo "=== Complete: $SPECIES ==="

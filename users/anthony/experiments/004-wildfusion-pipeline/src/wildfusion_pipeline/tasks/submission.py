@@ -24,6 +24,7 @@ class MergeSubmission(luigi.Task):
         default=2, description="HDBSCAN min cluster size"
     )
     shortlist_B = luigi.IntParameter(default=20, description="Top-B shortlist size")
+    num_shards = luigi.IntParameter(default=1, description="Number of scoring shards")
     species_list = luigi.ListParameter(
         default=ALL_SPECIES,
         description="Species to include in the merged submission",
@@ -38,6 +39,7 @@ class MergeSubmission(luigi.Task):
                 threshold=self.threshold,
                 min_cluster_size=self.min_cluster_size,
                 shortlist_B=self.shortlist_B,
+                num_shards=self.num_shards,
             )
             for sp in self.species_list
         }

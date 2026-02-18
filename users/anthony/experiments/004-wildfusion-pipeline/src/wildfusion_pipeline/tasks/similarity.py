@@ -1,6 +1,7 @@
 """Similarity computation tasks: priority pairs, per-extractor scores, fusion."""
 
 import pickle
+import zlib
 import luigi
 import numpy as np
 from pathlib import Path
@@ -26,6 +27,22 @@ def _fuse_scores(all_scores):
     """Average score matrices, replacing NaN (unscored pairs) with -inf."""
     fused = np.mean(all_scores, axis=0)
     return np.where(np.isnan(fused), -np.inf, fused)
+
+
+def _shard_indices(image_ids, shard, num_shards):
+    """Return sorted row indices assigned to this shard via CRC32 hashing.
+
+    Deterministic: same image_id always maps to the same shard regardless
+    of dataset ordering. Uniform distribution across shards.
+    """
+    return np.array(
+        [
+            i
+            for i, iid in enumerate(image_ids)
+            if zlib.crc32(str(iid).encode()) % num_shards == shard
+        ],
+        dtype=np.intp,
+    )
 
 
 class ComputePriorityPairs(BaseTask):
@@ -92,17 +109,20 @@ class ComputePriorityPairs(BaseTask):
             pickle.dump(pairs, f)
 
 
-class ComputeExtractorScores(BaseTask):
-    """Score priority pairs with a single extractor's calibrated pipeline.
+class ScoreExtractorShard(BaseTask):
+    """Score a subset of test queries with a single extractor.
 
-    Produces per-extractor score matrices for test_test (always) and
-    test_train (if training data exists). These are fused downstream.
+    Images are assigned to shards via CRC32(image_id) % num_shards for
+    deterministic, order-independent partitioning. Each shard saves its
+    row indices and scores as .npz for reassembly downstream.
     """
 
     resources = {"gpu": 1}
 
     extractor_name = luigi.Parameter(description="Extractor name")
     shortlist_B = luigi.IntParameter(default=20, description="Top-B shortlist size")
+    shard = luigi.IntParameter(description="Shard index (0-based)")
+    num_shards = luigi.IntParameter(default=1, description="Total number of shards")
 
     def requires(self):
         deps = {
@@ -133,29 +153,40 @@ class ComputeExtractorScores(BaseTask):
                 data_root=self.data_root,
                 artifact_root=self.artifact_root,
                 extractor_name=self.extractor_name,
+                shortlist_B=self.shortlist_B,
+                num_shards=self.num_shards,
             )
         return deps
 
     def output(self):
         B = int(self.shortlist_B)
         name = str(self.extractor_name)
+        s = int(self.shard)
+        ns = int(self.num_shards)
         outputs = {
-            "test_test": self.output_path("similarity", f"{name}_test_test_B{B}.npy"),
+            "test_test": self.output_path(
+                "similarity", "shards", f"{name}_test_test_B{B}_s{s}of{ns}.npz"
+            ),
         }
         if self.has_train:
             outputs["test_train"] = self.output_path(
-                "similarity", f"{name}_test_train_B{B}.npy"
+                "similarity", "shards", f"{name}_test_train_B{B}_s{s}of{ns}.npz"
             )
         return outputs
 
     def run(self):
         inputs = self.input()
         name = str(self.extractor_name)
+        n_shards = int(self.num_shards)
+        shard_idx = int(self.shard)
 
         out_dir = Path(self.output()["test_test"].path).parent
         out_dir.mkdir(parents=True, exist_ok=True)
 
         test_fd = FeatureDataset.from_file(inputs["test"].path)
+        image_ids = test_fd.metadata["image_id"].values
+        indices = _shard_indices(image_ids, shard_idx, n_shards)
+        shard_set = set(indices.tolist())
 
         calibration = None
         if self.has_train:
@@ -163,20 +194,97 @@ class ComputeExtractorScores(BaseTask):
                 calibration = pickle.load(f)
 
         pipeline = build_pipeline(name, with_extractor=False, calibration=calibration)
+        if calibration is not None:
+            pipeline.calibration_done = True
 
         # Test vs Train
         if self.has_train:
             train_fd = FeatureDataset.from_file(inputs["train"].path)
             with open(inputs["priority_pairs"]["test_train"].path, "rb") as f:
-                pairs = pickle.load(f)
-            scores = pipeline(test_fd, train_fd, pairs=pairs)
-            np.save(self.output()["test_train"].path, scores)
+                all_pairs = pickle.load(f)
+            shard_pairs = [(i, j) for i, j in all_pairs if i in shard_set]
+            scores = pipeline(test_fd, train_fd, pairs=shard_pairs)
+            np.savez(
+                self.output()["test_train"].path,
+                indices=indices,
+                scores=scores[indices],
+            )
 
         # Test vs Test
         with open(inputs["priority_pairs"]["test_test"].path, "rb") as f:
-            pairs = pickle.load(f)
-        scores = pipeline(test_fd, test_fd, pairs=pairs)
-        np.save(self.output()["test_test"].path, scores)
+            all_pairs = pickle.load(f)
+        shard_pairs = [(i, j) for i, j in all_pairs if i in shard_set]
+        scores = pipeline(test_fd, test_fd, pairs=shard_pairs)
+        np.savez(
+            self.output()["test_test"].path, indices=indices, scores=scores[indices]
+        )
+
+
+class ComputeExtractorScores(BaseTask):
+    """Assemble shard-level score matrices into per-extractor score matrices.
+
+    CPU-only task that vstacks shard outputs. GPU work is done by
+    ScoreExtractorShard tasks.
+    """
+
+    extractor_name = luigi.Parameter(description="Extractor name")
+    shortlist_B = luigi.IntParameter(default=20, description="Top-B shortlist size")
+    num_shards = luigi.IntParameter(default=1, description="Number of scoring shards")
+
+    def requires(self):
+        return {
+            f"shard_{s}": ScoreExtractorShard(
+                species=self.species,
+                data_root=self.data_root,
+                artifact_root=self.artifact_root,
+                extractor_name=self.extractor_name,
+                shortlist_B=self.shortlist_B,
+                shard=s,
+                num_shards=self.num_shards,
+            )
+            for s in range(int(self.num_shards))
+        }
+
+    def output(self):
+        B = int(self.shortlist_B)
+        ns = int(self.num_shards)
+        name = str(self.extractor_name)
+        outputs = {
+            "test_test": self.output_path(
+                "similarity", f"{name}_test_test_B{B}_ns{ns}.npy"
+            ),
+        }
+        if self.has_train:
+            outputs["test_train"] = self.output_path(
+                "similarity", f"{name}_test_train_B{B}_ns{ns}.npy"
+            )
+        return outputs
+
+    def run(self):
+        inputs = self.input()
+        n_shards = int(self.num_shards)
+
+        out_dir = Path(self.output()["test_test"].path).parent
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        def _assemble(key):
+            """Reassemble full matrix from sharded .npz files."""
+            first = np.load(inputs["shard_0"][key].path)
+            n_cols = first["scores"].shape[1]
+            # n_test = total rows across all shards
+            n_rows = sum(
+                len(np.load(inputs[f"shard_{s}"][key].path)["indices"])
+                for s in range(n_shards)
+            )
+            assembled = np.full((n_rows, n_cols), np.nan)
+            for s in range(n_shards):
+                data = np.load(inputs[f"shard_{s}"][key].path)
+                assembled[data["indices"]] = data["scores"]
+            return assembled
+
+        np.save(self.output()["test_test"].path, _assemble("test_test"))
+        if self.has_train:
+            np.save(self.output()["test_train"].path, _assemble("test_train"))
 
 
 class ComputeFusedSimilarity(BaseTask):
@@ -187,6 +295,7 @@ class ComputeFusedSimilarity(BaseTask):
     """
 
     shortlist_B = luigi.IntParameter(default=20, description="Top-B shortlist size")
+    num_shards = luigi.IntParameter(default=1, description="Number of scoring shards")
 
     def requires(self):
         deps = {
@@ -196,6 +305,7 @@ class ComputeFusedSimilarity(BaseTask):
                 artifact_root=self.artifact_root,
                 extractor_name=name,
                 shortlist_B=self.shortlist_B,
+                num_shards=self.num_shards,
             )
             for name in EXTRACTOR_NAMES
         }
@@ -219,13 +329,16 @@ class ComputeFusedSimilarity(BaseTask):
 
     def output(self):
         B = int(self.shortlist_B)
+        ns = int(self.num_shards)
         outputs = {
-            "test_test": self.output_path("similarity", f"fused_test_test_B{B}.npy"),
-            "metadata": self.output_path("similarity", f"metadata_B{B}.pkl"),
+            "test_test": self.output_path(
+                "similarity", f"fused_test_test_B{B}_ns{ns}.npy"
+            ),
+            "metadata": self.output_path("similarity", f"metadata_B{B}_ns{ns}.pkl"),
         }
         if self.has_train:
             outputs["test_train"] = self.output_path(
-                "similarity", f"fused_test_train_B{B}.npy"
+                "similarity", f"fused_test_train_B{B}_ns{ns}.npy"
             )
         return outputs
 

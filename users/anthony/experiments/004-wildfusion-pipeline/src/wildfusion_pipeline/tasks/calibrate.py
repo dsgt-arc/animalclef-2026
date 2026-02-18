@@ -1,7 +1,8 @@
 """Per-extractor calibration fitting task."""
 
-import luigi
 import pickle
+import zlib
+import luigi
 import numpy as np
 from pathlib import Path
 from wildlife_tools.data.dataset import FeatureDataset
@@ -9,7 +10,7 @@ from wildlife_tools.similarity.calibration import IsotonicCalibration
 
 from .base import BaseTask
 from .extract import ExtractFeatures
-from .builders import build_pipeline
+from .builders import build_matcher
 
 
 def _slice_feature_dataset(fd, mask):
@@ -27,28 +28,161 @@ def _slice_feature_dataset(fd, mask):
     )
 
 
+def _split_cal_val(train_fd):
+    """Split train FeatureDataset into cal (80%) and val (20%) by identity."""
+    identities = train_fd.metadata["identity"].unique()
+    rng = np.random.default_rng(42)
+    rng.shuffle(identities)
+    split_idx = int(0.8 * len(identities))
+    cal_ids = set(identities[:split_idx])
+
+    cal_mask = train_fd.metadata["identity"].isin(cal_ids).values
+    val_mask = ~cal_mask
+
+    return _slice_feature_dataset(train_fd, cal_mask), _slice_feature_dataset(
+        train_fd, val_mask
+    )
+
+
+def _shard_indices(image_ids, shard, num_shards):
+    """Return sorted row indices assigned to this shard via CRC32 hashing."""
+    return np.array(
+        [
+            i
+            for i, iid in enumerate(image_ids)
+            if zlib.crc32(str(iid).encode()) % num_shards == shard
+        ],
+        dtype=np.intp,
+    )
+
+
+def _get_priority_pairs(scores, B):
+    """Get top-B pairs per query from a similarity matrix."""
+    pairs = []
+    for i in range(scores.shape[0]):
+        top_B = np.argsort(scores[i])[-B:]
+        for j in top_B:
+            pairs.append((i, int(j)))
+    return pairs
+
+
+class ScoreCalibrationShard(BaseTask):
+    """Score a shard of val queries against the full cal set for calibration.
+
+    Uses megadescriptor cosine similarity to shortlist top-B pairs, then
+    scores with the target extractor's LightGlue matcher. Saves row indices,
+    scores, and identity-match hits for downstream isotonic fitting.
+    """
+
+    resources = {"gpu": 1}
+
+    extractor_name = luigi.Parameter(description="Extractor name")
+    shortlist_B = luigi.IntParameter(default=20, description="Top-B shortlist size")
+    shard = luigi.IntParameter(description="Shard index (0-based)")
+    num_shards = luigi.IntParameter(default=1, description="Total number of shards")
+
+    def requires(self):
+        return {
+            "train": ExtractFeatures(
+                species=self.species,
+                data_root=self.data_root,
+                artifact_root=self.artifact_root,
+                extractor_name=self.extractor_name,
+                split="train",
+            ),
+            "mega_train": ExtractFeatures(
+                species=self.species,
+                data_root=self.data_root,
+                artifact_root=self.artifact_root,
+                extractor_name="megadescriptor",
+                split="train",
+            ),
+        }
+
+    def output(self):
+        B = int(self.shortlist_B)
+        name = str(self.extractor_name)
+        s = int(self.shard)
+        ns = int(self.num_shards)
+        return self.output_path("calibration", "shards", f"{name}_B{B}_s{s}of{ns}.npz")
+
+    def run(self):
+        inputs = self.input()
+        name = str(self.extractor_name)
+        n_shards = int(self.num_shards)
+        shard_idx = int(self.shard)
+        B = int(self.shortlist_B)
+
+        Path(self.output().path).parent.mkdir(parents=True, exist_ok=True)
+
+        train_fd = FeatureDataset.from_file(inputs["train"].path)
+        cal_fd, val_fd = _split_cal_val(train_fd)
+
+        # Shard the val queries
+        val_ids = val_fd.metadata["image_id"].values
+        indices = _shard_indices(val_ids, shard_idx, n_shards)
+        shard_set = set(indices.tolist())
+
+        # Shortlist pairs using megadescriptor cosine similarity
+        mega_train_fd = FeatureDataset.from_file(inputs["mega_train"].path)
+        mega_cal_fd, mega_val_fd = _split_cal_val(mega_train_fd)
+
+        priority_matcher = build_matcher("megadescriptor")
+        priority_scores = priority_matcher(mega_val_fd, mega_cal_fd)
+        all_pairs = _get_priority_pairs(priority_scores, B)
+        shard_pairs = [(i, j) for i, j in all_pairs if i in shard_set]
+
+        # Score shortlisted pairs with the target extractor
+        matcher = build_matcher(name)
+        scores = matcher(val_fd, cal_fd, pairs=shard_pairs)
+
+        # Build identity-match grid (hits)
+        val_labels = val_fd.metadata["identity"].values
+        cal_labels = cal_fd.metadata["identity"].values
+        hits = np.tile(val_labels, (len(cal_labels), 1)).T == np.tile(
+            cal_labels, (len(val_labels), 1)
+        )
+
+        # Extract shard rows
+        np.savez(
+            self.output().path,
+            indices=indices,
+            scores=scores[indices],
+            hits=hits[indices],
+        )
+
+
 class FitExtractorCalibration(BaseTask):
-    """Fit isotonic calibration for a single extractor using train data.
+    """Assemble calibration shards and fit isotonic calibration.
 
-    Splits train data 80/20 by identity (seed=42) into cal/val subsets,
-    fits calibration, and pickles the fitted calibration object.
-
-    Only valid for species with training data (SPECIES_WITH_TRAIN).
+    CPU-only task: loads shard .npz files, fits isotonic regression on
+    the non-NaN (shortlisted) score/hit pairs.
     """
 
     extractor_name = luigi.Parameter(description="Extractor name")
+    shortlist_B = luigi.IntParameter(default=20, description="Top-B shortlist size")
+    num_shards = luigi.IntParameter(
+        default=1, description="Number of calibration shards"
+    )
 
     def requires(self):
-        return ExtractFeatures(
-            species=self.species,
-            data_root=self.data_root,
-            artifact_root=self.artifact_root,
-            extractor_name=self.extractor_name,
-            split="train",
-        )
+        return {
+            f"shard_{s}": ScoreCalibrationShard(
+                species=self.species,
+                data_root=self.data_root,
+                artifact_root=self.artifact_root,
+                extractor_name=self.extractor_name,
+                shortlist_B=self.shortlist_B,
+                shard=s,
+                num_shards=self.num_shards,
+            )
+            for s in range(int(self.num_shards))
+        }
 
     def output(self):
-        return self.output_path("calibration", f"{self.extractor_name}.pkl")
+        B = int(self.shortlist_B)
+        ns = int(self.num_shards)
+        return self.output_path("calibration", f"{self.extractor_name}_B{B}_ns{ns}.pkl")
 
     def run(self):
         if not self.has_train:
@@ -56,27 +190,27 @@ class FitExtractorCalibration(BaseTask):
                 f"FitExtractorCalibration: {self.species} has no training data"
             )
 
-        train_fd = FeatureDataset.from_file(self.input().path)
+        inputs = self.input()
+        n_shards = int(self.num_shards)
 
-        identities = train_fd.metadata["identity"].unique()
-        rng = np.random.default_rng(42)
-        rng.shuffle(identities)
-        split_idx = int(0.8 * len(identities))
-        cal_ids = set(identities[:split_idx])
+        # Collect all scored pairs across shards
+        all_scores = []
+        all_hits = []
+        for s in range(n_shards):
+            data = np.load(inputs[f"shard_{s}"].path)
+            scores_shard = data["scores"]
+            hits_shard = data["hits"]
+            # Only keep non-NaN (shortlisted) pairs
+            mask = ~np.isnan(scores_shard.flatten())
+            all_scores.append(scores_shard.flatten()[mask])
+            all_hits.append(hits_shard.flatten()[mask])
 
-        cal_mask = train_fd.metadata["identity"].isin(cal_ids).values
-        val_mask = ~cal_mask
+        scores_flat = np.concatenate(all_scores)
+        hits_flat = np.concatenate(all_hits).astype(float)
 
-        cal_fd = _slice_feature_dataset(train_fd, cal_mask)
-        val_fd = _slice_feature_dataset(train_fd, val_mask)
-
-        pipeline = build_pipeline(
-            str(self.extractor_name),
-            with_extractor=False,
-            calibration=IsotonicCalibration(),
-        )
-        pipeline.fit_calibration(val_fd, cal_fd)
+        calibration = IsotonicCalibration()
+        calibration.fit(scores_flat, hits_flat)
 
         Path(self.output().path).parent.mkdir(parents=True, exist_ok=True)
         with open(self.output().path, "wb") as f:
-            pickle.dump(pipeline.calibration, f)
+            pickle.dump(calibration, f)
