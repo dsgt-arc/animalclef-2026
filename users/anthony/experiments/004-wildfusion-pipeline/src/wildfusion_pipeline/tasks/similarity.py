@@ -38,22 +38,33 @@ def _mask_to_pairs(scores, pairs):
     return scores
 
 
-def _fuse_scores(all_scores):
-    """Normalize and average score matrices, ignoring NaN (unscored) pairs.
+def _fuse_scores(all_scores, backfill=None, calibrated=False):
+    """Fuse per-extractor score matrices into a single similarity matrix.
 
-    Each extractor's scores are min-max normalized to [0, 1] before averaging
-    so that all extractors contribute equally regardless of raw scale
-    (e.g., match counts 0-300 vs cosine 0-1).
+    When calibrated=True (species with training data), scores are already
+    isotonic-calibrated P(same identity) on a common [0, 1] scale and are
+    averaged directly.  When calibrated=False (discovery-only species),
+    scores are on incompatible scales (cosine 0-1 vs match counts 0-512)
+    and are min-max normalized to [0, 1] before averaging.
+
+    If backfill is provided, uses it to fill cells where all extractors
+    are NaN (instead of -inf). This provides a baseline similarity for
+    non-shortlisted pairs using dense MegaDescriptor cosine scores.
     """
-    normalized = []
-    for s in all_scores:
-        finite = s[np.isfinite(s)]
-        if len(finite) == 0 or finite.max() == finite.min():
-            normalized.append(s)
-        else:
-            norm = (s - finite.min()) / (finite.max() - finite.min())
-            normalized.append(norm)
-    fused = np.nanmean(normalized, axis=0)
+    if calibrated:
+        fused = np.nanmean(all_scores, axis=0)
+    else:
+        normalized = []
+        for s in all_scores:
+            finite = s[np.isfinite(s)]
+            if len(finite) == 0 or finite.max() == finite.min():
+                normalized.append(s)
+            else:
+                norm = (s - finite.min()) / (finite.max() - finite.min())
+                normalized.append(norm)
+        fused = np.nanmean(normalized, axis=0)
+    if backfill is not None:
+        return np.where(np.isnan(fused), backfill, fused)
     return np.where(np.isnan(fused), -np.inf, fused)
 
 
@@ -344,7 +355,7 @@ class ComputeFusedSimilarity(BaseTask):
             )
             for name in EXTRACTOR_NAMES
         }
-        # Need megadescriptor features for metadata (image_ids, identities)
+        # Need megadescriptor features for metadata and dense backfill
         deps["mega_test_features"] = ExtractFeatures(
             species=self.species,
             data_root=self.data_root,
@@ -383,24 +394,39 @@ class ComputeFusedSimilarity(BaseTask):
         out_dir = Path(self.output()["test_test"].path).parent
         out_dir.mkdir(parents=True, exist_ok=True)
 
+        # Compute dense raw cosine similarity as backfill for non-shortlisted
+        # pairs.  Raw cosine (not isotonic-calibrated) is used because the
+        # calibration was fitted only on top-B shortlisted pairs — applying it
+        # to the full matrix would flatten the low-similarity regime to a
+        # constant, defeating the purpose of providing distance resolution.
+        mega_test = FeatureDataset.from_file(inputs["mega_test_features"].path)
+        cosine = build_matcher("megadescriptor")
+
         # Fuse test_train scores
         if self.has_train:
+            mega_train = FeatureDataset.from_file(inputs["mega_train_features"].path)
+            backfill_tr = cosine(mega_test, mega_train)
             all_scores = [
                 np.load(inputs[name]["test_train"].path) for name in EXTRACTOR_NAMES
             ]
-            np.save(self.output()["test_train"].path, _fuse_scores(all_scores))
+            np.save(
+                self.output()["test_train"].path,
+                _fuse_scores(all_scores, backfill=backfill_tr, calibrated=True),
+            )
 
         # Fuse test_test scores
+        backfill_tt = cosine(mega_test, mega_test)
         all_scores = [
             np.load(inputs[name]["test_test"].path) for name in EXTRACTOR_NAMES
         ]
-        np.save(self.output()["test_test"].path, _fuse_scores(all_scores))
+        np.save(
+            self.output()["test_test"].path,
+            _fuse_scores(all_scores, backfill=backfill_tt, calibrated=self.has_train),
+        )
 
         # Save metadata
-        mega_test = FeatureDataset.from_file(inputs["mega_test_features"].path)
         meta = {"test_image_ids": mega_test.metadata["image_id"].values}
         if self.has_train:
-            mega_train = FeatureDataset.from_file(inputs["mega_train_features"].path)
             meta["train_identities"] = mega_train.metadata["identity"].values
 
         with open(self.output()["metadata"].path, "wb") as f:

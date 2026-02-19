@@ -835,3 +835,38 @@ class TestFuseScores:
         result = _fuse_scores([a, b])
         assert result[0, 1] == -np.inf
         assert result[1, 0] == -np.inf
+
+    def test_backfill_replaces_all_nan_cells(self):
+        """With backfill, all-NaN cells should use backfill instead of -inf."""
+        a = np.array([[1.0, np.nan], [np.nan, 0.0]])
+        b = np.array([[0.5, np.nan], [np.nan, 0.5]])
+        backfill = np.array([[0.1, 0.2], [0.3, 0.4]])
+        result = _fuse_scores([a, b], backfill=backfill)
+        # Scored cells keep fused values
+        assert result[0, 0] != 0.2  # has real scores, not backfill
+        assert result[1, 1] != 0.4
+        # All-NaN cells get backfill
+        assert result[0, 1] == 0.2
+        assert result[1, 0] == 0.3
+
+    def test_calibrated_skips_minmax(self):
+        """Calibrated mode averages probabilities directly without normalization."""
+        # Two extractors already on P(match) scale
+        a = np.array([[0.2, 0.8], [0.1, np.nan]])
+        b = np.array([[0.4, 0.6], [0.3, np.nan]])
+        result = _fuse_scores([a, b], calibrated=True)
+        # Direct average, no min-max distortion
+        np.testing.assert_almost_equal(result[0, 0], 0.3)
+        np.testing.assert_almost_equal(result[0, 1], 0.7)
+        np.testing.assert_almost_equal(result[1, 0], 0.2)
+
+    def test_uncalibrated_applies_minmax(self):
+        """Uncalibrated mode (default) normalizes before averaging."""
+        # Cosine-like (0-1) and count-like (0-300)
+        a = np.array([[0.0, 1.0], [0.5, 0.5]])
+        b = np.array([[0.0, 300.0], [150.0, 150.0]])
+        result = _fuse_scores([a, b], calibrated=False)
+        # After min-max both become [0, 1, 0.5, 0.5], so average = same
+        np.testing.assert_almost_equal(result[0, 0], 0.0)
+        np.testing.assert_almost_equal(result[0, 1], 1.0)
+        np.testing.assert_almost_equal(result[1, 0], 0.5)
