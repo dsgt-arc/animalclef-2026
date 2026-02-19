@@ -211,6 +211,110 @@ class TestClusterGraphLouvain:
         assert all(x >= 0 for x in labels)
 
 
+class TestClusterFirstThenMatch:
+    """Test cluster-first-then-match logic (Louvain + gallery propagation)."""
+
+    def _assign_clusters(
+        self,
+        labels,
+        best_score,
+        best_identity,
+        threshold,
+        species="TestSpecies",
+        has_train=True,
+    ):
+        """Replicate the cluster assignment logic from _run_louvain."""
+        from collections import Counter
+
+        results = []
+        unique_labels = np.unique(labels)
+        next_discovery = 0
+
+        for lab in unique_labels:
+            members = np.where(labels == lab)[0]
+            assigned_identity = None
+            if has_train and best_score is not None:
+                confident_mask = best_score[members] >= threshold
+                confident_members = members[confident_mask]
+                if len(confident_members) > 0:
+                    votes = Counter(best_identity[confident_members])
+                    assigned_identity = votes.most_common(1)[0][0]
+
+            if assigned_identity is not None:
+                cluster_name = f"cluster_{species}_{assigned_identity}"
+            else:
+                prefix = (
+                    f"cluster_{species}_new_" if has_train else f"cluster_{species}_"
+                )
+                cluster_name = f"{prefix}{next_discovery}"
+                next_discovery += 1
+
+            for idx in members:
+                results.append({"image_id": f"img_{idx}", "cluster": cluster_name})
+        return pd.DataFrame(results)
+
+    def test_propagation_to_cluster_members(self):
+        """Images below threshold should inherit identity from their cluster."""
+        # 4 images in one cluster: only image 0 passes threshold
+        labels = np.array([0, 0, 0, 0])
+        best_score = np.array([0.8, 0.3, 0.2, 0.4])  # only idx 0 above 0.5
+        best_identity = np.array(["Alice", "Alice", "Bob", "Alice"])
+        df = self._assign_clusters(labels, best_score, best_identity, threshold=0.5)
+        # All 4 should get Alice's identity (propagated from idx 0)
+        assert all(df["cluster"] == "cluster_TestSpecies_Alice")
+
+    def test_majority_vote(self):
+        """When multiple members match, majority vote wins."""
+        labels = np.array([0, 0, 0, 0, 0])
+        best_score = np.array([0.9, 0.8, 0.7, 0.6, 0.3])
+        best_identity = np.array(["Alice", "Alice", "Bob", "Alice", "Charlie"])
+        df = self._assign_clusters(labels, best_score, best_identity, threshold=0.5)
+        # 3 vote Alice, 1 votes Bob → Alice wins
+        assert all(df["cluster"] == "cluster_TestSpecies_Alice")
+
+    def test_no_confident_members_become_discovery(self):
+        """Cluster with no gallery matches should become discovery."""
+        labels = np.array([0, 0, 1, 1])
+        best_score = np.array([0.9, 0.8, 0.1, 0.2])  # cluster 1 has no matches
+        best_identity = np.array(["Alice", "Alice", "Bob", "Charlie"])
+        df = self._assign_clusters(labels, best_score, best_identity, threshold=0.5)
+        # Cluster 0 → Alice, cluster 1 → discovery
+        cluster_0 = df[df["image_id"].isin(["img_0", "img_1"])]["cluster"].unique()
+        cluster_1 = df[df["image_id"].isin(["img_2", "img_3"])]["cluster"].unique()
+        assert len(cluster_0) == 1
+        assert cluster_0[0] == "cluster_TestSpecies_Alice"
+        assert len(cluster_1) == 1
+        assert "new_" in cluster_1[0]
+
+    def test_discovery_only_no_train(self):
+        """Without training data, all clusters are discovery."""
+        labels = np.array([0, 0, 1, 1])
+        df = self._assign_clusters(
+            labels,
+            best_score=None,
+            best_identity=None,
+            threshold=0.5,
+            has_train=False,
+        )
+        clusters = df["cluster"].unique()
+        assert len(clusters) == 2
+        assert all("new_" not in c for c in clusters)  # no "new_" prefix
+        assert all(c.startswith("cluster_TestSpecies_") for c in clusters)
+
+    def test_multiple_clusters_different_identities(self):
+        """Different clusters can map to different known identities."""
+        labels = np.array([0, 0, 1, 1, 2, 2])
+        best_score = np.array([0.9, 0.8, 0.7, 0.6, 0.1, 0.1])
+        best_identity = np.array(["Alice", "Alice", "Bob", "Bob", "X", "Y"])
+        df = self._assign_clusters(labels, best_score, best_identity, threshold=0.5)
+        c0 = df[df["image_id"] == "img_0"]["cluster"].iloc[0]
+        c1 = df[df["image_id"] == "img_2"]["cluster"].iloc[0]
+        c2 = df[df["image_id"] == "img_4"]["cluster"].iloc[0]
+        assert c0 == "cluster_TestSpecies_Alice"
+        assert c1 == "cluster_TestSpecies_Bob"
+        assert "new_" in c2  # discovery
+
+
 class TestSubmissionFormat:
     """Test that submission output has the correct format."""
 

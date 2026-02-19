@@ -230,10 +230,22 @@ class GalleryMatchAndCluster(BaseTask):
             meta = pickle.load(f)
 
         image_ids = meta["test_image_ids"]
+        method = str(self.cluster_method)
+
+        if method == "louvain":
+            results = self._run_louvain(inputs, fused_inputs, meta, image_ids)
+        else:
+            results = self._run_hdbscan(fused_inputs, meta, image_ids)
+
+        df = pd.DataFrame(results)
+        Path(self.output().path).parent.mkdir(parents=True, exist_ok=True)
+        df.to_csv(self.output().path, index=False)
+
+    def _run_hdbscan(self, fused_inputs, meta, image_ids):
+        """Match-first-then-cluster: gallery match, then HDBSCAN on leftovers."""
         sim_test_test = np.load(fused_inputs["test_test"].path)
         results = []
 
-        # Step 1: gallery match against known identities (if training data exists)
         if self.has_train:
             sim_test_train = np.load(fused_inputs["test_train"].path)
             db_identities = meta["train_identities"]
@@ -250,30 +262,11 @@ class GalleryMatchAndCluster(BaseTask):
         else:
             unmatched_idx = np.arange(len(image_ids))
 
-        # Step 2: cluster unmatched (or all) images
         if len(unmatched_idx) > 0:
-            method = str(self.cluster_method)
-            if method == "louvain":
-                # Load per-extractor test-test matrices for unmatched subset
-                ext_matrices = {}
-                for name in EXTRACTOR_NAMES:
-                    ext_input = inputs[f"extractor_{name}"]
-                    ext_tt = np.load(ext_input["test_test"].path)
-                    ext_matrices[name] = ext_tt[np.ix_(unmatched_idx, unmatched_idx)]
-                weights = (
-                    dict(self.extractor_weights) if self.extractor_weights else None
-                )
-                labels = cluster_graph_louvain(
-                    ext_matrices,
-                    knn_k=int(self.knn_k),
-                    resolution=float(self.louvain_resolution),
-                    extractor_weights=weights,
-                )
-            else:
-                sim_unmatched = sim_test_test[np.ix_(unmatched_idx, unmatched_idx)]
-                labels = cluster_similarity(
-                    sim_unmatched, min_cluster_size=int(self.min_cluster_size)
-                )
+            sim_unmatched = sim_test_test[np.ix_(unmatched_idx, unmatched_idx)]
+            labels = cluster_similarity(
+                sim_unmatched, min_cluster_size=int(self.min_cluster_size)
+            )
             prefix = (
                 f"cluster_{self.species}_new_"
                 if self.has_train
@@ -286,7 +279,74 @@ class GalleryMatchAndCluster(BaseTask):
                         "cluster": f"{prefix}{labels[j]}",
                     }
                 )
+        return results
 
-        df = pd.DataFrame(results)
-        Path(self.output().path).parent.mkdir(parents=True, exist_ok=True)
-        df.to_csv(self.output().path, index=False)
+    def _run_louvain(self, inputs, fused_inputs, meta, image_ids):
+        """Cluster-first-then-match: Louvain on ALL test images, then propagate
+        gallery identities to clusters via majority vote.
+
+        1. Build per-extractor kNN graphs over ALL test images → Louvain communities.
+        2. For each community, check per-image gallery scores against known IDs.
+        3. If any members confidently match an identity (above threshold), take
+           a majority vote and assign the entire community to that identity.
+        4. Communities with no confident matches become discovery clusters.
+        """
+        from collections import Counter
+
+        # Step 1: Louvain cluster ALL test images
+        ext_matrices = {}
+        for name in EXTRACTOR_NAMES:
+            ext_input = inputs[f"extractor_{name}"]
+            ext_tt = np.load(ext_input["test_test"].path)
+            ext_matrices[name] = ext_tt
+        weights = dict(self.extractor_weights) if self.extractor_weights else None
+        labels = cluster_graph_louvain(
+            ext_matrices,
+            knn_k=int(self.knn_k),
+            resolution=float(self.louvain_resolution),
+            extractor_weights=weights,
+        )
+
+        # Step 2: Per-image gallery matching scores (if training data exists)
+        if self.has_train:
+            sim_test_train = np.load(fused_inputs["test_train"].path)
+            db_identities = meta["train_identities"]
+            best_idx = np.argmax(sim_test_train, axis=1)
+            best_score = sim_test_train[np.arange(len(sim_test_train)), best_idx]
+            best_identity = np.array([str(db_identities[j]) for j in best_idx])
+        else:
+            best_score = None
+
+        # Step 3: Assign clusters — propagate gallery identity or mark as discovery
+        results = []
+        unique_labels = np.unique(labels)
+        next_discovery = 0
+
+        for lab in unique_labels:
+            members = np.where(labels == lab)[0]
+
+            assigned_identity = None
+            if best_score is not None:
+                # Find members that confidently match a known identity
+                confident_mask = best_score[members] >= float(self.threshold)
+                confident_members = members[confident_mask]
+                if len(confident_members) > 0:
+                    # Majority vote among confident matches
+                    votes = Counter(best_identity[confident_members])
+                    assigned_identity = votes.most_common(1)[0][0]
+
+            if assigned_identity is not None:
+                cluster_name = f"cluster_{self.species}_{assigned_identity}"
+            else:
+                prefix = (
+                    f"cluster_{self.species}_new_"
+                    if self.has_train
+                    else f"cluster_{self.species}_"
+                )
+                cluster_name = f"{prefix}{next_discovery}"
+                next_discovery += 1
+
+            for idx in members:
+                results.append({"image_id": image_ids[idx], "cluster": cluster_name})
+
+        return results
