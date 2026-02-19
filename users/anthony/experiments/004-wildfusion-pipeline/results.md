@@ -7,9 +7,9 @@
 
 | Species | Test imgs | Clusters | Gallery matched (imgs) | Matched IDs | Discovery clusters | Singletons |
 |---------|----------:|---------:|-----------------------:|------------:|-------------------:|-----------:|
-| LynxID2025 | 946 | 445 | 168 | 15 | 430 | 345 |
-| SalamanderID2025 | 689 | 130 | 130 | 129 | 1 | 128 |
-| SeaTurtleID2022 | 500 | 255 | 145 | 51 | 204 | 168 |
+| LynxID2025 | 946 | 141 | 617 | 55 | 86 | 100 |
+| SalamanderID2025 | 689 | 334 | 623 | 320 | 14 | 168 |
+| SeaTurtleID2022 | 500 | 204 | 463 | 189 | 15 | 103 |
 | TexasHornedLizards | 274 | 16 | 0 | 0 | 16 | 15 |
 
 ## 2. Gallery Match Analysis
@@ -18,78 +18,78 @@
 - **Matrix shape**: (946, 2957) (test x train)
 - **Threshold**: 0.5
 - **Test images with finite best score**: 946/946
-- **Best score percentiles**: p5=0.0396, p25=0.0865, p50=0.1797, p75=0.3753, p95=0.8344
-- **Images >= threshold**: 168/946 (17.8%)
+- **Best score percentiles**: p5=0.3357, p25=0.4602, p50=0.5485, p75=0.6444, p95=0.8418
+- **Images >= threshold**: 617/946 (65.2%)
 
 Best score distribution (per test image):
 ```
-  [ 0.017,  0.078) ######################################## (207)
-  [ 0.078,  0.138) ############################### (162)
-  [ 0.138,  0.199) ############################ (146)
-  [ 0.199,  0.259) ################# (92)
-  [ 0.259,  0.319) ########### (62)
-  [ 0.319,  0.380) ######## (42)
-  [ 0.380,  0.440) ######## (43)
-  [ 0.440,  0.501) #### (24)
-  [ 0.501,  0.561) ### (20)
-  [ 0.561,  0.622) ## (11)
-  [ 0.622,  0.682) ### (17)
-  [ 0.682,  0.743) ### (20)
-  [ 0.743,  0.803) ##### (26)
-  [ 0.803,  0.863) ########## (54)
-  [ 0.863,  0.924) ### (20)
+  [ 0.181,  0.231) # (6)
+  [ 0.231,  0.281) ### (12)
+  [ 0.281,  0.330) ####### (27)
+  [ 0.330,  0.380) ################# (63)
+  [ 0.380,  0.430) ######################## (86)
+  [ 0.430,  0.479) ####################### (84)
+  [ 0.479,  0.529) ###################################### (136)
+  [ 0.529,  0.579) ######################################## (141)
+  [ 0.579,  0.628) ################################# (119)
+  [ 0.628,  0.678) ##################### (77)
+  [ 0.678,  0.728) ############### (54)
+  [ 0.728,  0.777) ########### (39)
+  [ 0.777,  0.827) ########## (36)
+  [ 0.827,  0.877) ############### (53)
+  [ 0.877,  0.926) ### (13)
 ```
 
 ### SalamanderID2025
 - **Matrix shape**: (689, 1388) (test x train)
 - **Threshold**: 0.5
 - **Test images with finite best score**: 689/689
-- **Best score percentiles**: p5=0.0057, p25=0.0131, p50=0.0339, p75=0.1844, p95=1.0000
-- **Images >= threshold**: 130/689 (18.9%)
+- **Best score percentiles**: p5=0.4557, p25=0.5698, p50=0.6299, p75=0.7002, p95=1.0000
+- **Images >= threshold**: 623/689 (90.4%)
 
 Best score distribution (per test image):
 ```
-  [ 0.004,  0.070) ######################################## (429)
-  [ 0.070,  0.136) ###### (68)
-  [ 0.136,  0.203) ## (28)
-  [ 0.203,  0.269) # (13)
-  [ 0.269,  0.336)  (6)
-  [ 0.336,  0.402)  (8)
-  [ 0.402,  0.469)  (5)
-  [ 0.469,  0.535)  (5)
-  [ 0.535,  0.601)  (10)
-  [ 0.601,  0.668)  (3)
-  [ 0.668,  0.734) # (12)
-  [ 0.734,  0.801) ## (23)
-  [ 0.801,  0.867) # (16)
-  [ 0.867,  0.934)  (8)
-  [ 0.934,  1.000) ##### (55)
+  [ 0.248,  0.299)  (3)
+  [ 0.299,  0.349) # (5)
+  [ 0.349,  0.399) ## (8)
+  [ 0.399,  0.449) #### (15)
+  [ 0.449,  0.499) ######## (31)
+  [ 0.499,  0.549) ################## (67)
+  [ 0.549,  0.599) ################################### (126)
+  [ 0.599,  0.649) ######################################## (143)
+  [ 0.649,  0.699) ################################ (117)
+  [ 0.699,  0.749) ################# (64)
+  [ 0.749,  0.800) ######## (29)
+  [ 0.800,  0.850) #### (16)
+  [ 0.850,  0.900) # (4)
+  [ 0.900,  0.950) # (7)
+  [ 0.950,  1.000) ############### (54)
 ```
 
 ### SeaTurtleID2022
 - **Matrix shape**: (500, 8729) (test x train)
 - **Threshold**: 0.5
 - **Test images with finite best score**: 500/500
-- **Best score percentiles**: p5=0.2681, p25=0.3097, p50=0.3831, p75=0.5641, p95=0.9868
-- **Images >= threshold**: 145/500 (29.0%)
+- **Best score percentiles**: p5=0.4973, p25=0.5299, p50=0.5826, p75=0.7005, p95=0.9882
+- **Images >= threshold**: 463/500 (92.6%)
 
 Best score distribution (per test image):
 ```
-  [ 0.242,  0.292) ##################################### (90)
-  [ 0.292,  0.343) ######################################## (97)
-  [ 0.343,  0.393) ############################## (73)
-  [ 0.393,  0.444) ####################### (56)
-  [ 0.444,  0.494) ############## (34)
-  [ 0.494,  0.544) ######## (21)
-  [ 0.544,  0.595) #### (10)
-  [ 0.595,  0.645) ## (6)
-  [ 0.645,  0.696) ##### (14)
-  [ 0.696,  0.746) ## (7)
-  [ 0.746,  0.797) ##### (14)
-  [ 0.797,  0.847) ## (5)
-  [ 0.847,  0.897) ###### (15)
-  [ 0.897,  0.948) #### (10)
-  [ 0.948,  0.998) ################### (48)
+  [ 0.481,  0.516) ####################################### (91)
+  [ 0.516,  0.550) ######################################## (92)
+  [ 0.550,  0.585) ############################## (69)
+  [ 0.585,  0.619) ######################### (58)
+  [ 0.619,  0.654) ############## (33)
+  [ 0.654,  0.688) ############ (29)
+  [ 0.688,  0.722) ### (8)
+  [ 0.722,  0.757) ### (8)
+  [ 0.757,  0.791) ### (8)
+  [ 0.791,  0.826) ### (8)
+  [ 0.826,  0.860) ### (8)
+  [ 0.860,  0.895) ##### (13)
+  [ 0.895,  0.929) ####### (18)
+  [ 0.929,  0.963) #### (10)
+  [ 0.963,  0.998) #################### (47)
 ```
 
 ### TexasHornedLizards
@@ -98,52 +98,52 @@ No training data — discovery only.
 ## 3. Cluster Size Distribution
 
 ### LynxID2025
-- **Singletons** (1): 345
-- **Small** (2–5): 65
-- **Medium** (6–20): 30
-- **Large** (>20): 5
+- **Singletons** (1): 100
+- **Small** (2–5): 13
+- **Medium** (6–20): 18
+- **Large** (>20): 10
 
 Top 5 largest clusters:
 
 | Cluster | Size |
 |---------|-----:|
-| cluster_LynxID2025_LynxID2025_lynx_74 | 41 |
-| cluster_LynxID2025_LynxID2025_lynx_95 | 31 |
-| cluster_LynxID2025_LynxID2025_lynx_62 | 29 |
-| cluster_LynxID2025_new_52 | 25 |
-| cluster_LynxID2025_new_70 | 21 |
+| cluster_LynxID2025_new_0 | 244 |
+| cluster_LynxID2025_LynxID2025_lynx_32 | 68 |
+| cluster_LynxID2025_LynxID2025_lynx_62 | 63 |
+| cluster_LynxID2025_LynxID2025_lynx_49 | 59 |
+| cluster_LynxID2025_LynxID2025_lynx_74 | 57 |
 
 ### SalamanderID2025
-- **Singletons** (1): 128
-- **Small** (2–5): 1
-- **Medium** (6–20): 0
+- **Singletons** (1): 168
+- **Small** (2–5): 160
+- **Medium** (6–20): 5
 - **Large** (>20): 1
 
 Top 5 largest clusters:
 
 | Cluster | Size |
 |---------|-----:|
-| cluster_SalamanderID2025_new_0 | 559 |
-| cluster_SalamanderID2025_SalamanderID2025_233 | 2 |
-| cluster_SalamanderID2025_SalamanderID2025_3 | 1 |
-| cluster_SalamanderID2025_SalamanderID2025_5 | 1 |
-| cluster_SalamanderID2025_SalamanderID2025_6 | 1 |
+| cluster_SalamanderID2025_new_0 | 53 |
+| cluster_SalamanderID2025_SalamanderID2025_134 | 8 |
+| cluster_SalamanderID2025_SalamanderID2025_365 | 7 |
+| cluster_SalamanderID2025_SalamanderID2025_294 | 6 |
+| cluster_SalamanderID2025_SalamanderID2025_73 | 6 |
 
 ### SeaTurtleID2022
-- **Singletons** (1): 168
-- **Small** (2–5): 76
-- **Medium** (6–20): 11
-- **Large** (>20): 0
+- **Singletons** (1): 103
+- **Small** (2–5): 86
+- **Medium** (6–20): 14
+- **Large** (>20): 1
 
 Top 5 largest clusters:
 
 | Cluster | Size |
 |---------|-----:|
-| cluster_SeaTurtleID2022_new_45 | 8 |
-| cluster_SeaTurtleID2022_new_7 | 7 |
-| cluster_SeaTurtleID2022_new_3 | 7 |
-| cluster_SeaTurtleID2022_SeaTurtleID2022_t035 | 6 |
-| cluster_SeaTurtleID2022_new_46 | 6 |
+| cluster_SeaTurtleID2022_new_0 | 23 |
+| cluster_SeaTurtleID2022_SeaTurtleID2022_t232 | 10 |
+| cluster_SeaTurtleID2022_SeaTurtleID2022_t099 | 10 |
+| cluster_SeaTurtleID2022_SeaTurtleID2022_t257 | 9 |
+| cluster_SeaTurtleID2022_SeaTurtleID2022_t141 | 9 |
 
 ### TexasHornedLizards
 - **Singletons** (1): 15
@@ -224,164 +224,164 @@ Top 5 largest clusters:
 
 | Threshold | Matched imgs | Matched IDs | Unmatched imgs |
 |----------:|-------------:|------------:|---------------:|
-| 0.1 | 672 | 54 | 274 |
-| 0.2 | 429 | 39 | 517 |
-| 0.3 | 296 | 34 | 650 |
-| 0.4 | 219 | 24 | 727 |
-| 0.5 | 168 | 15 | 778 |
-| 0.6 | 142 | 12 | 804 |
-| 0.7 | 114 | 10 | 832 |
-| 0.8 | 75 | 10 | 871 |
-| 0.9 | 2 | 2 | 944 |
+| 0.1 | 946 | 62 | 0 |
+| 0.2 | 944 | 62 | 2 |
+| 0.3 | 924 | 62 | 22 |
+| 0.4 | 806 | 61 | 140 |
+| 0.5 | 617 | 55 | 329 |
+| 0.6 | 346 | 41 | 600 |
+| 0.7 | 175 | 25 | 771 |
+| 0.8 | 83 | 11 | 863 |
+| 0.9 | 3 | 3 | 943 |
 
 ### SalamanderID2025
 
 | Threshold | Matched imgs | Matched IDs | Unmatched imgs |
 |----------:|-------------:|------------:|---------------:|
-| 0.1 | 218 | 194 | 471 |
-| 0.2 | 164 | 160 | 525 |
-| 0.3 | 149 | 146 | 540 |
-| 0.4 | 137 | 136 | 552 |
-| 0.5 | 130 | 129 | 559 |
-| 0.6 | 117 | 116 | 572 |
-| 0.7 | 109 | 109 | 580 |
-| 0.8 | 80 | 80 | 609 |
+| 0.1 | 689 | 341 | 0 |
+| 0.2 | 689 | 341 | 0 |
+| 0.3 | 686 | 340 | 3 |
+| 0.4 | 673 | 337 | 16 |
+| 0.5 | 623 | 320 | 66 |
+| 0.6 | 430 | 268 | 259 |
+| 0.7 | 174 | 150 | 515 |
+| 0.8 | 81 | 81 | 608 |
 | 0.9 | 60 | 60 | 629 |
 
 ### SeaTurtleID2022
 
 | Threshold | Matched imgs | Matched IDs | Unmatched imgs |
 |----------:|-------------:|------------:|---------------:|
-| 0.1 | 500 | 197 | 0 |
-| 0.2 | 500 | 197 | 0 |
-| 0.3 | 390 | 165 | 110 |
-| 0.4 | 228 | 95 | 272 |
-| 0.5 | 145 | 51 | 355 |
-| 0.6 | 118 | 38 | 382 |
-| 0.7 | 98 | 36 | 402 |
-| 0.8 | 78 | 32 | 422 |
-| 0.9 | 58 | 24 | 442 |
+| 0.1 | 500 | 203 | 0 |
+| 0.2 | 500 | 203 | 0 |
+| 0.3 | 500 | 203 | 0 |
+| 0.4 | 500 | 203 | 0 |
+| 0.5 | 463 | 189 | 37 |
+| 0.6 | 213 | 85 | 287 |
+| 0.7 | 125 | 42 | 375 |
+| 0.8 | 102 | 36 | 398 |
+| 0.9 | 73 | 28 | 427 |
 
 ## 6. HDBSCAN Input Quality (Distance Matrix Diagnostics)
 
 Replicates the `cluster_similarity()` distance conversion: `clip(sim, 0) → dist = (max - sim) / max`, diagonal = 0.
 
 ### LynxID2025
-- **Unmatched test images**: 778/946
-- **Sub-matrix shape**: (778, 778)
+- **Unmatched test images**: 329/946
+- **Sub-matrix shape**: (329, 329)
 - **Max similarity (normalization factor)**: 1.000000
-- **Off-diagonal pairs**: 302253
+- **Off-diagonal pairs**: 53956
 
 Distance statistics (off-diagonal upper triangle):
 - min: 0.000000
 - max: 1.000000
-- mean: 0.995637
-- median: 1.000000
-- std: 0.053176
-- coefficient of variation: 0.053409
+- mean: 0.833749
+- median: 0.844963
+- std: 0.095256
+- coefficient of variation: 0.114251
 
-- **Pairs at max distance (≈1.0)**: 296154/302253 (98.0%)
-- **Pairs near zero distance (<0.01)**: 27/302253 (0.0%)
+- **Pairs at max distance (≈1.0)**: 526/53956 (1.0%)
+- **Pairs near zero distance (<0.01)**: 4/53956 (0.0%)
 
 Distance distribution:
 ```
-  [ 0.000,  0.067)  (152)
-  [ 0.067,  0.133)  (352)
-  [ 0.133,  0.200)  (248)
-  [ 0.200,  0.267)  (133)
-  [ 0.267,  0.333)  (110)
-  [ 0.333,  0.400)  (101)
-  [ 0.400,  0.467)  (77)
-  [ 0.467,  0.533)  (68)
-  [ 0.533,  0.600)  (70)
-  [ 0.600,  0.667)  (65)
-  [ 0.667,  0.733)  (86)
-  [ 0.733,  0.800)  (95)
-  [ 0.800,  0.867)  (220)
-  [ 0.867,  0.933)  (820)
-  [ 0.933,  1.000) ################################################## (299656)
+  [ 0.000,  0.067)  (15)
+  [ 0.067,  0.133)  (45)
+  [ 0.133,  0.200)  (42)
+  [ 0.200,  0.267)  (33)
+  [ 0.267,  0.333)  (40)
+  [ 0.333,  0.400)  (62)
+  [ 0.400,  0.467)  (51)
+  [ 0.467,  0.533)  (92)
+  [ 0.533,  0.600) # (432)
+  [ 0.600,  0.667) #### (1583)
+  [ 0.667,  0.733) ############# (4309)
+  [ 0.733,  0.800) ############################# (9602)
+  [ 0.800,  0.867) ################################################## (16525)
+  [ 0.867,  0.933) ############################################ (14714)
+  [ 0.933,  1.000) ################### (6411)
 ```
 
-- **Cells with -inf similarity**: 592236/605284 (97.8%)
-- **Cells with 0 similarity (after clip)**: 592236/605284 (97.8%)
+- **Cells with -inf similarity**: 0/108241 (0.0%)
+- **Cells with 0 similarity (after clip)**: 1052/108241 (1.0%)
 
 ### SalamanderID2025
-- **Unmatched test images**: 559/689
-- **Sub-matrix shape**: (559, 559)
+- **Unmatched test images**: 66/689
+- **Sub-matrix shape**: (66, 66)
 - **Max similarity (normalization factor)**: 1.000000
-- **Off-diagonal pairs**: 155961
+- **Off-diagonal pairs**: 2145
 
 Distance statistics (off-diagonal upper triangle):
-- min: 0.000000
+- min: 0.114562
 - max: 1.000000
-- mean: 0.999515
-- median: 1.000000
-- std: 0.013845
-- coefficient of variation: 0.013851
+- mean: 0.822632
+- median: 0.834381
+- std: 0.099473
+- coefficient of variation: 0.120921
 
-- **Pairs at max distance (≈1.0)**: 151443/155961 (97.1%)
-- **Pairs near zero distance (<0.01)**: 8/155961 (0.0%)
+- **Pairs at max distance (≈1.0)**: 10/2145 (0.5%)
+- **Pairs near zero distance (<0.01)**: 0/2145 (0.0%)
 
 Distance distribution:
 ```
-  [ 0.000,  0.067)  (11)
-  [ 0.067,  0.133)  (3)
-  [ 0.133,  0.200)  (2)
-  [ 0.200,  0.267)  (11)
-  [ 0.267,  0.333)  (5)
-  [ 0.333,  0.400)  (3)
-  [ 0.400,  0.467)  (4)
-  [ 0.467,  0.533)  (4)
-  [ 0.533,  0.600)  (2)
-  [ 0.600,  0.667)  (4)
-  [ 0.667,  0.733)  (2)
-  [ 0.733,  0.800)  (7)
-  [ 0.800,  0.867)  (18)
-  [ 0.867,  0.933)  (43)
-  [ 0.933,  1.000) ################################################## (155842)
+  [ 0.115,  0.174)  (1)
+  [ 0.174,  0.233)  (1)
+  [ 0.233,  0.292)  (0)
+  [ 0.292,  0.351)  (0)
+  [ 0.351,  0.410)  (0)
+  [ 0.410,  0.469)  (0)
+  [ 0.469,  0.528)  (1)
+  [ 0.528,  0.587) # (20)
+  [ 0.587,  0.646) ######### (103)
+  [ 0.646,  0.705) ############### (164)
+  [ 0.705,  0.764) ####################### (258)
+  [ 0.764,  0.823) ####################################### (426)
+  [ 0.823,  0.882) ################################################## (541)
+  [ 0.882,  0.941) ###################################### (421)
+  [ 0.941,  1.000) ################### (209)
 ```
 
-- **Cells with -inf similarity**: 303063/312481 (97.0%)
-- **Cells with 0 similarity (after clip)**: 303063/312481 (97.0%)
+- **Cells with -inf similarity**: 0/4356 (0.0%)
+- **Cells with 0 similarity (after clip)**: 20/4356 (0.5%)
 
 ### SeaTurtleID2022
-- **Unmatched test images**: 355/500
-- **Sub-matrix shape**: (355, 355)
+- **Unmatched test images**: 37/500
+- **Sub-matrix shape**: (37, 37)
 - **Max similarity (normalization factor)**: 1.000000
-- **Off-diagonal pairs**: 62835
+- **Off-diagonal pairs**: 666
 
 Distance statistics (off-diagonal upper triangle):
-- min: 0.000024
+- min: 0.021844
 - max: 1.000000
-- mean: 0.987516
-- median: 1.000000
-- std: 0.068087
-- coefficient of variation: 0.068948
+- mean: 0.926578
+- median: 0.956994
+- std: 0.108654
+- coefficient of variation: 0.117263
 
-- **Pairs at max distance (≈1.0)**: 60078/62835 (95.6%)
-- **Pairs near zero distance (<0.01)**: 13/62835 (0.0%)
+- **Pairs at max distance (≈1.0)**: 132/666 (19.8%)
+- **Pairs near zero distance (<0.01)**: 0/666 (0.0%)
 
 Distance distribution:
 ```
-  [ 0.000,  0.067)  (63)
-  [ 0.067,  0.133)  (44)
-  [ 0.133,  0.200)  (42)
-  [ 0.200,  0.267)  (12)
-  [ 0.267,  0.333)  (9)
-  [ 0.333,  0.400)  (12)
-  [ 0.400,  0.467)  (15)
-  [ 0.467,  0.533)  (14)
-  [ 0.533,  0.600)  (31)
-  [ 0.600,  0.667)  (75)
-  [ 0.667,  0.733)  (358)
-  [ 0.733,  0.800) # (1677)
-  [ 0.800,  0.867)  (372)
-  [ 0.867,  0.933)  (32)
-  [ 0.933,  1.000) ################################################## (60079)
+  [ 0.022,  0.087)  (1)
+  [ 0.087,  0.152)  (0)
+  [ 0.152,  0.217)  (0)
+  [ 0.217,  0.283)  (0)
+  [ 0.283,  0.348)  (2)
+  [ 0.348,  0.413)  (1)
+  [ 0.413,  0.478)  (1)
+  [ 0.478,  0.544) ## (17)
+  [ 0.544,  0.609)  (6)
+  [ 0.609,  0.674)  (1)
+  [ 0.674,  0.739)  (0)
+  [ 0.739,  0.804) # (11)
+  [ 0.804,  0.870) ###### (54)
+  [ 0.870,  0.935) ################## (156)
+  [ 0.935,  1.000) ################################################## (416)
 ```
 
-- **Cells with -inf similarity**: 120160/126025 (95.3%)
-- **Cells with 0 similarity (after clip)**: 120160/126025 (95.3%)
+- **Cells with -inf similarity**: 0/1369 (0.0%)
+- **Cells with 0 similarity (after clip)**: 264/1369 (19.3%)
 
 ### TexasHornedLizards
 - **Unmatched test images**: 274/274
@@ -424,15 +424,10 @@ Distance distribution:
 
 ## 7. Automated Findings
 
-1. **LynxID2025**: High singleton rate — 345/445 clusters (78%) are singletons. Indicates over-fragmentation; consider lowering threshold or min_cluster_size.
-2. **LynxID2025**: Low gallery match rate — only 168/946 images (18%) matched, covering 15 of ~77 known IDs. Threshold (0.5) may be too high, or calibration may be poor.
-3. **LynxID2025**: Distance matrix is 98% uniform (at max distance). HDBSCAN cannot find density contrast — all 778 unmatched images likely collapse into 1 cluster or noise. Root cause: shortlisting sparsity (B=20) leaves most test×test pairs unscored → -inf similarity → max distance.
-4. **SalamanderID2025**: High singleton rate — 128/130 clusters (98%) are singletons. Indicates over-fragmentation; consider lowering threshold or min_cluster_size.
-5. **SalamanderID2025**: Low gallery match rate — only 130/689 images (19%) matched, covering 129 of ~587 known IDs. Threshold (0.5) may be too high, or calibration may be poor.
-6. **SalamanderID2025**: Distance matrix is 97% uniform (at max distance). HDBSCAN cannot find density contrast — all 559 unmatched images likely collapse into 1 cluster or noise. Root cause: shortlisting sparsity (B=20) leaves most test×test pairs unscored → -inf similarity → max distance.
-7. **SeaTurtleID2022**: High singleton rate — 168/255 clusters (66%) are singletons. Indicates over-fragmentation; consider lowering threshold or min_cluster_size.
-8. **SeaTurtleID2022**: Distance matrix is 96% uniform (at max distance). HDBSCAN cannot find density contrast — all 355 unmatched images likely collapse into 1 cluster or noise. Root cause: shortlisting sparsity (B=20) leaves most test×test pairs unscored → -inf similarity → max distance.
-9. **TexasHornedLizards**: High singleton rate — 15/16 clusters (94%) are singletons. Indicates over-fragmentation; consider lowering threshold or min_cluster_size.
+1. **LynxID2025**: High singleton rate — 100/141 clusters (71%) are singletons. Indicates over-fragmentation; consider lowering threshold or min_cluster_size.
+2. **SalamanderID2025**: High singleton rate — 168/334 clusters (50%) are singletons. Indicates over-fragmentation; consider lowering threshold or min_cluster_size.
+3. **SeaTurtleID2022**: High singleton rate — 103/204 clusters (50%) are singletons. Indicates over-fragmentation; consider lowering threshold or min_cluster_size.
+4. **TexasHornedLizards**: High singleton rate — 15/16 clusters (94%) are singletons. Indicates over-fragmentation; consider lowering threshold or min_cluster_size.
 
 ## Limitations
 
