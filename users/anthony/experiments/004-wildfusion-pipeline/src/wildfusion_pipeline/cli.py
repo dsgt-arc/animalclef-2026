@@ -60,6 +60,21 @@ def species(
         "--num-shards",
         help="Number of shards for LightGlue scoring (crash recovery)",
     ),
+    cluster_method: str = typer.Option(
+        None,
+        "--cluster-method",
+        help="Clustering method: hdbscan or louvain",
+    ),
+    knn_k: int = typer.Option(
+        None,
+        "--knn-k",
+        help="Top-K neighbors for Louvain kNN graph",
+    ),
+    louvain_resolution: float = typer.Option(
+        None,
+        "--louvain-resolution",
+        help="Louvain resolution (higher = more clusters)",
+    ),
     workers: int = typer.Option(
         4, help="Parallel Luigi workers (GPU tasks auto-serialize via resource lock)"
     ),
@@ -86,6 +101,14 @@ def species(
         if shortlist_b is not None
         else cfg.get("shortlist_B", 20),
         num_shards=num_shards if num_shards is not None else cfg.get("num_shards", 1),
+        cluster_method=cluster_method
+        if cluster_method is not None
+        else cfg.get("cluster_method", "hdbscan"),
+        knn_k=knn_k if knn_k is not None else cfg.get("knn_k", 15),
+        louvain_resolution=louvain_resolution
+        if louvain_resolution is not None
+        else cfg.get("louvain_resolution", 1.0),
+        extractor_weights=cfg.get("extractor_weights", {}),
     )
     _build(task, workers)
 
@@ -101,15 +124,30 @@ def merge(
     ),
     threshold: float = typer.Option(None, help="Gallery matching threshold"),
     min_cluster_size: int = typer.Option(None, help="HDBSCAN min cluster size"),
+    cluster_method: str = typer.Option(
+        None,
+        "--cluster-method",
+        help="Clustering method override for all species: hdbscan or louvain",
+    ),
+    knn_k: int = typer.Option(
+        None,
+        "--knn-k",
+        help="Top-K neighbors for Louvain kNN graph (override for all species)",
+    ),
+    louvain_resolution: float = typer.Option(
+        None,
+        "--louvain-resolution",
+        help="Louvain resolution override for all species",
+    ),
     workers: int = typer.Option(
         4, help="Parallel Luigi workers (GPU tasks auto-serialize via resource lock)"
     ),
 ):
     """Merge per-species results into final submission.csv.
 
-    Reads per-species shortlist_B and num_shards from config so each species
-    can have different settings. If per-species results don't exist yet, runs
-    the full pipeline first.
+    Reads per-species shortlist_B, num_shards, and cluster_method from config
+    so each species can have different settings. If per-species results don't
+    exist yet, runs the full pipeline first.
     """
     from .tasks.submission import MergeSubmission
     from .tasks.base import ALL_SPECIES

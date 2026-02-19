@@ -3,7 +3,11 @@
 import numpy as np
 import pandas as pd
 
-from wildfusion_pipeline.tasks.cluster import cluster_similarity, gallery_match
+from wildfusion_pipeline.tasks.cluster import (
+    cluster_graph_louvain,
+    cluster_similarity,
+    gallery_match,
+)
 
 
 class TestClusterSimilarity:
@@ -111,6 +115,100 @@ class TestGalleryMatch:
         matched, unmatched = gallery_match(sim, db_ids, threshold=0.5)
         assert len(matched) == 0
         assert len(unmatched) == 2
+
+
+class TestClusterGraphLouvain:
+    """Test Louvain community detection from per-extractor similarity matrices."""
+
+    def test_two_clear_clusters(self):
+        """Block-diagonal similarity should yield 2 communities."""
+        n_per = 6
+        block = np.full((n_per, n_per), 0.9)
+        np.fill_diagonal(block, 1.0)
+        cross = np.full((n_per, n_per), 0.01)
+        sim = np.block([[block, cross], [cross, block]])
+        labels = cluster_graph_louvain({"ext1": sim}, knn_k=5)
+        assert len(labels) == 2 * n_per
+        assert len(set(labels[:n_per])) == 1
+        assert len(set(labels[n_per:])) == 1
+        assert labels[0] != labels[n_per]
+
+    def test_all_zero_similarity(self):
+        """All-zero similarity → no edges → all singletons."""
+        sim = np.zeros((5, 5))
+        labels = cluster_graph_louvain({"ext1": sim}, knn_k=3)
+        assert len(labels) == 5
+        assert len(set(labels)) == 5
+
+    def test_nan_handling(self):
+        """NaN cells should be treated as no edge."""
+        sim = np.full((5, 5), np.nan)
+        np.fill_diagonal(sim, 1.0)
+        labels = cluster_graph_louvain({"ext1": sim}, knn_k=3)
+        assert len(labels) == 5
+        assert len(set(labels)) == 5  # all singletons
+
+    def test_resolution_affects_clusters(self):
+        """Higher resolution should produce at least as many clusters."""
+        n_per = 6
+        block = np.full((n_per, n_per), 0.9)
+        np.fill_diagonal(block, 1.0)
+        cross = np.full((n_per, n_per), 0.3)
+        sim = np.block([[block, cross], [cross, block]])
+        labels_low = cluster_graph_louvain({"ext1": sim}, knn_k=5, resolution=0.1)
+        labels_high = cluster_graph_louvain({"ext1": sim}, knn_k=5, resolution=5.0)
+        assert len(set(labels_high)) >= len(set(labels_low))
+
+    def test_knn_k_clamps_to_n_minus_1(self):
+        """k > n-1 should not crash."""
+        sim = np.array([[1.0, 0.5, 0.1], [0.5, 1.0, 0.8], [0.1, 0.8, 1.0]])
+        labels = cluster_graph_louvain({"ext1": sim}, knn_k=100)
+        assert len(labels) == 3
+        assert all(x >= 0 for x in labels)
+
+    def test_multi_extractor_accumulation(self):
+        """Edges confirmed by multiple extractors should get higher weight."""
+        n = 6
+        # Both extractors agree on 2 clusters
+        block = np.full((3, 3), 0.8)
+        np.fill_diagonal(block, 1.0)
+        cross = np.full((3, 3), 0.01)
+        sim1 = np.block([[block, cross], [cross, block]])
+        sim2 = sim1.copy()
+        labels = cluster_graph_louvain({"ext1": sim1, "ext2": sim2}, knn_k=3)
+        assert len(labels) == n
+        assert len(set(labels[:3])) == 1
+        assert len(set(labels[3:])) == 1
+        assert labels[0] != labels[3]
+
+    def test_extractor_weights(self):
+        """Weight=0 should effectively disable an extractor."""
+        n = 6
+        block = np.full((3, 3), 0.9)
+        np.fill_diagonal(block, 1.0)
+        cross = np.full((3, 3), 0.01)
+        good_sim = np.block([[block, cross], [cross, block]])
+        # Bad extractor says everything is equally similar
+        bad_sim = np.full((n, n), 0.5)
+        np.fill_diagonal(bad_sim, 1.0)
+        labels = cluster_graph_louvain(
+            {"good": good_sim, "bad": bad_sim},
+            knn_k=5,
+            extractor_weights={"good": 1.0, "bad": 0.0},
+        )
+        assert len(labels) == n
+        assert len(set(labels[:3])) == 1
+        assert len(set(labels[3:])) == 1
+        assert labels[0] != labels[3]
+
+    def test_labels_nonnegative(self):
+        """All labels should be non-negative."""
+        rng = np.random.default_rng(42)
+        sim = rng.random((10, 10))
+        sim = (sim + sim.T) / 2
+        np.fill_diagonal(sim, 1.0)
+        labels = cluster_graph_louvain({"ext1": sim}, knn_k=5)
+        assert all(x >= 0 for x in labels)
 
 
 class TestSubmissionFormat:

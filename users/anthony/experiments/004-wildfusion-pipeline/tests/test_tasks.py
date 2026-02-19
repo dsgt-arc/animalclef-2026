@@ -454,9 +454,10 @@ class TestDependencies:
             shortlist_B=20,
             **COMMON,
         )
-        dep = task.requires()
-        assert isinstance(dep, ComputeFusedSimilarity)
-        assert int(dep.shortlist_B) == 20
+        deps = task.requires()
+        assert "fused" in deps
+        assert isinstance(deps["fused"], ComputeFusedSimilarity)
+        assert int(deps["fused"].shortlist_B) == 20
 
     def test_cluster_propagates_num_shards(self):
         task = GalleryMatchAndCluster(
@@ -467,8 +468,52 @@ class TestDependencies:
             num_shards=10,
             **COMMON,
         )
-        dep = task.requires()
-        assert int(dep.num_shards) == 10
+        deps = task.requires()
+        assert int(deps["fused"].num_shards) == 10
+
+    def test_cluster_louvain_requires_extractors(self):
+        task = GalleryMatchAndCluster(
+            species="TexasHornedLizards",
+            threshold=0.5,
+            min_cluster_size=2,
+            shortlist_B=274,
+            cluster_method="louvain",
+            **COMMON,
+        )
+        deps = task.requires()
+        assert "fused" in deps
+        for name in EXTRACTOR_NAMES:
+            key = f"extractor_{name}"
+            assert key in deps
+            assert isinstance(deps[key], ComputeExtractorScores)
+            assert str(deps[key].extractor_name) == name
+
+    def test_cluster_hdbscan_no_extractor_deps(self):
+        task = GalleryMatchAndCluster(
+            species="LynxID2025",
+            threshold=0.5,
+            min_cluster_size=2,
+            shortlist_B=20,
+            cluster_method="hdbscan",
+            **COMMON,
+        )
+        deps = task.requires()
+        assert "fused" in deps
+        assert not any(k.startswith("extractor_") for k in deps)
+
+    def test_cluster_louvain_output_path(self):
+        task = GalleryMatchAndCluster(
+            species="TexasHornedLizards",
+            threshold=0.5,
+            shortlist_B=274,
+            cluster_method="louvain",
+            knn_k=15,
+            louvain_resolution=1.0,
+            **COMMON,
+        )
+        path = task.output().path
+        assert "louvain_k15_r1.0" in path
+        assert "mcs" not in path
 
     def test_merge_requires_all_species(self):
         task = MergeSubmission(threshold=0.5, min_cluster_size=2, **COMMON)
@@ -508,6 +553,27 @@ class TestDependencies:
         assert int(deps["SalamanderID2025"].shortlist_B) == 20
         assert int(deps["SalamanderID2025"].num_shards) == 1
 
+    def test_merge_propagates_cluster_method(self):
+        task = MergeSubmission(
+            threshold=0.5,
+            min_cluster_size=2,
+            species_configs={
+                "TexasHornedLizards": {
+                    "shortlist_B": 274,
+                    "num_shards": 10,
+                    "cluster_method": "louvain",
+                    "knn_k": 15,
+                    "louvain_resolution": 1.0,
+                },
+                "LynxID2025": {"shortlist_B": 20, "num_shards": 10},
+            },
+            **COMMON,
+        )
+        deps = task.requires()
+        assert str(deps["TexasHornedLizards"].cluster_method) == "louvain"
+        assert int(deps["TexasHornedLizards"].knn_k) == 15
+        assert str(deps["LynxID2025"].cluster_method) == "hdbscan"
+
 
 class TestParameterPropagation:
     """Verify parameter changes only affect the right tasks."""
@@ -528,8 +594,8 @@ class TestParameterPropagation:
             **COMMON,
         )
         # Same similarity dependency
-        dep1 = task1.requires()
-        dep2 = task2.requires()
+        dep1 = task1.requires()["fused"]
+        dep2 = task2.requires()["fused"]
         assert dep1.task_id == dep2.task_id
         # Different cluster outputs
         assert task1.output().path != task2.output().path
@@ -549,8 +615,8 @@ class TestParameterPropagation:
             shortlist_B=50,
             **COMMON,
         )
-        dep1 = task1.requires()
-        dep2 = task2.requires()
+        dep1 = task1.requires()["fused"]
+        dep2 = task2.requires()["fused"]
         # Different B → different similarity tasks
         assert dep1.task_id != dep2.task_id
         assert int(dep1.shortlist_B) == 10
@@ -571,8 +637,8 @@ class TestParameterPropagation:
             shortlist_B=20,
             **COMMON,
         )
-        dep1 = task1.requires()
-        dep2 = task2.requires()
+        dep1 = task1.requires()["fused"]
+        dep2 = task2.requires()["fused"]
         assert dep1.task_id == dep2.task_id
         assert task1.output().path != task2.output().path
 
@@ -593,8 +659,8 @@ class TestParameterPropagation:
             num_shards=10,
             **COMMON,
         )
-        dep1 = task1.requires()
-        dep2 = task2.requires()
+        dep1 = task1.requires()["fused"]
+        dep2 = task2.requires()["fused"]
         # Different num_shards → different similarity tasks
         assert dep1.task_id != dep2.task_id
         assert int(dep1.num_shards) == 1

@@ -47,6 +47,10 @@ class MergeSubmission(luigi.Task):
                 min_cluster_size=self.min_cluster_size,
                 shortlist_B=self._species_param(sp, "shortlist_B", 20),
                 num_shards=self._species_param(sp, "num_shards", 1),
+                cluster_method=self._species_param(sp, "cluster_method", "hdbscan"),
+                knn_k=self._species_param(sp, "knn_k", 15),
+                louvain_resolution=self._species_param(sp, "louvain_resolution", 1.0),
+                extractor_weights=self._species_param(sp, "extractor_weights", {}),
             )
             for sp in self.species_list
         }

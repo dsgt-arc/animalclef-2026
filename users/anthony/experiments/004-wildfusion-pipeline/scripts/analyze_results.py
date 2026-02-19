@@ -485,6 +485,7 @@ def build_report(experiment_dir: Path) -> str:
                     dist = (mx - sim_clipped) / mx
                     np.fill_diagonal(dist, 0.0)
                     triu = dist[np.triu_indices(dist.shape[0], k=1)]
+                    cv = triu.std() / triu.mean() if triu.mean() > 0 else 0
                     at_max = (triu >= 1.0 - 1e-9).sum()
                     frac_at_max = at_max / len(triu)
                     if frac_at_max > 0.9:
@@ -495,6 +496,12 @@ def build_report(experiment_dir: Path) -> str:
                             f"into 1 cluster or noise. Root cause: shortlisting sparsity "
                             f"(B={cfg['shortlist_B']}) leaves most test×test pairs unscored "
                             f"→ -inf similarity → max distance."
+                        )
+                    if cv < 0.1:
+                        findings.append(
+                            f"**{sp}**: Distance CV is very low ({cv:.4f}). "
+                            f"Consider using `cluster_method: louvain` in species_config.yaml "
+                            f"for graph-based community detection instead of HDBSCAN."
                         )
 
         # Giant single cluster
