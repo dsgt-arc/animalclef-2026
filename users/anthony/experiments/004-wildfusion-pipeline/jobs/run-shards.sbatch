@@ -4,7 +4,7 @@
 #SBATCH -N1 -n1 --cpus-per-task=4 --mem-per-cpu=8G
 #SBATCH --gres=gpu:1
 #SBATCH -p gpu-rtx6000
-#SBATCH -t120 -qembers
+#SBATCH -t360 -qinferno
 #SBATCH --output=logs/shard-%x-%A_%a.out
 #SBATCH --array=0-9
 
