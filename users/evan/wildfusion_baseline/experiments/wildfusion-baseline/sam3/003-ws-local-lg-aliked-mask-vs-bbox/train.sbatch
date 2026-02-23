@@ -19,10 +19,18 @@ echo "Start time: $(date)"
 echo "Working directory: $(pwd)"
 
 # Scratch environment
-export UV_PROJECT_ENVIRONMENT="${HOME}/scratch/animalclef-2026/.venv"
+if [[ -z "${SLURM_JOB_ID:-}" || -z "${TMPDIR:-}" ]]; then
+    echo "SLURM_JOB_ID and TMPDIR must be set"
+    exit 1
+fi
+
+export UV_PROJECT_ENVIRONMENT="${TMPDIR}/${SLURM_JOB_ID}/.venv"
 export UV_LINK_MODE=copy
+export UV_COMPILE_BYTECODE=1
+export PYTHONPYCACHEPREFIX="${TMPDIR}/${SLURM_JOB_ID}/pycache"
 export HF_HOME="${HOME}/scratch/animalclef-2026/.cache/huggingface"
 export TORCH_HOME="${HOME}/scratch/animalclef-2026/.cache/torch"
+mkdir -p "${PYTHONPYCACHEPREFIX}"
 if [[ -z "${HUGGINGFACE_HUB_TOKEN:-}" ]]; then
     if [[ -f "${HOME}/.cache/huggingface/token" ]]; then
         export HUGGINGFACE_HUB_TOKEN="$(cat "${HOME}/.cache/huggingface/token")"
@@ -38,7 +46,7 @@ fi
 cd /mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/wildfusion_baseline
 
 # Sync environment (adjust as needed)
-uv sync
+uv sync --frozen
 
 # Artifacts directory
 EXPERIMENT_DIR="/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/wildfusion_baseline/experiments/wildfusion-baseline/sam3/003-ws-local-lg-aliked-mask-vs-bbox"

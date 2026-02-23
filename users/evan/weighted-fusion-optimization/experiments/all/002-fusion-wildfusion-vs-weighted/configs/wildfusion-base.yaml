@@ -1,0 +1,56 @@
+experiment:
+  name: "all-002-wildfusion-base"
+  seed: 42
+
+data:
+  root_dir: "~/scratch/animalclef2026"
+  datasets: []
+  dataset_caps:
+    LynxID2025:
+      calib_max_per_id: 4
+      calib_max_total: 280
+      val_max_per_id: 8
+      val_max_total: 420
+    SalamanderID2025:
+      calib_max_per_id: 6
+      calib_max_total: 420
+      val_max_per_id: 6
+      val_max_total: 600
+    SeaTurtleID2022:
+      calib_max_per_id: 6
+      calib_max_total: 800
+      val_max_per_id: 6
+      val_max_total: 600
+
+preprocessing:
+  default_mode: "none"
+  dataset_modes:
+    LynxID2025: "crop_black"
+  black_threshold: 8
+  black_padding: 0
+
+global:
+  primary_model: "megadescriptor-l-384"
+  secondary_model: null
+
+retrieval:
+  k: 200
+  b: 50
+  mutual_knn: true
+
+local:
+  wildlife_tools_channels: ["wt_aliked_lg"]
+  kornia_channels: []
+  use_ransac_collector: false
+
+fusion:
+  method: "equal_average"
+  optimize_alpha: false
+  alpha_initial: 0.5
+
+runtime:
+  device: "cuda"
+
+logging:
+  save_dir: "experiments/all/002-fusion-wildfusion-vs-weighted/artifacts/wildfusion-base"
+  wandb_project: null

@@ -1,0 +1,4 @@
+# Local artifacts that should not be versioned
+zipped_file.zip
+reports/report.html
+experiments/**/submission.csv

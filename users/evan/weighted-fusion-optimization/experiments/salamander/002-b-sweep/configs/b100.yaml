@@ -1,0 +1,19 @@
+experiment:
+  name: "002-b-sweep-b100"
+  seed: 42
+
+data:
+  root_dir: "~/scratch/animalclef2026"
+  datasets: ["SalamanderID2025"]
+
+retrieval:
+  k: 200
+  b: 100
+  mutual_knn: true
+
+local:
+  use_ransac_collector: false
+
+logging:
+  save_dir: "experiments/salamander/002-b-sweep/artifacts/b100"
+  wandb_project: null

@@ -1,0 +1,43 @@
+experiment:
+  name: "009-global-miew-only"
+  seed: 42
+
+data:
+  root_dir: "~/scratch/animalclef2026"
+  datasets: ["SeaTurtleID2022"]
+  dataset_caps:
+    SeaTurtleID2022:
+      calib_max_per_id: 6
+      calib_max_total: 420
+      val_max_per_id: 6
+      val_max_total: 600
+
+global:
+  primary_model: "miewid-msv3"
+  secondary_model: null
+  tta_hflip: false
+
+retrieval:
+  k: 200
+  b: 50
+  mutual_knn: true
+
+local:
+  wildlife_tools_channels: ["wt_superpoint_lg", "wt_aliked_lg", "wt_disk_lg"]
+  kornia_channels: ["kornia_keynet_adalam", "kornia_disk_adalam"]
+  use_ransac_collector: false
+
+fusion:
+  method: "powell_linear"
+  optimize_alpha: true
+  alpha_initial: 0.5
+
+clustering:
+  agglo_threshold_grid: [0.10, 0.12, 0.14, 0.16, 0.18, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45]
+
+runtime:
+  device: "cuda"
+
+logging:
+  save_dir: "experiments/seaturtle/009-global-ensemble-sweep/artifacts/miew-only"
+  wandb_project: null

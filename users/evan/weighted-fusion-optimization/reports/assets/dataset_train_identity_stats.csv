@@ -1,0 +1,4 @@
+dataset,n_train_images,n_unique_identities,mean_images_per_identity,median_images_per_identity,singleton_identities,singleton_identity_ratio
+LynxID2025,2957,77,38.4025974025974,17.0,6,0.07792207792207792
+SalamanderID2025,1388,587,2.364565587734242,1.0,310,0.5281090289608177
+SeaTurtleID2022,8729,438,19.929223744292237,13.0,1,0.00228310502283105

@@ -1,0 +1,66 @@
+experiment:
+  name: "all-005-b050-grid-default"
+  seed: 42
+
+data:
+  root_dir: "~/scratch/animalclef2026"
+  datasets: []
+  dataset_caps:
+    LynxID2025:
+      calib_max_per_id: 4
+      calib_max_total: 280
+      val_max_per_id: 8
+      val_max_total: 420
+    SalamanderID2025:
+      calib_max_per_id: 6
+      calib_max_total: 420
+      val_max_per_id: 6
+      val_max_total: 600
+    SeaTurtleID2022:
+      calib_max_per_id: 6
+      calib_max_total: 800
+      val_max_per_id: 6
+      val_max_total: 600
+
+preprocessing:
+  default_mode: "none"
+  dataset_modes:
+    LynxID2025: "crop_black"
+  black_threshold: 8
+  black_padding: 0
+
+global:
+  primary_model: "miewid-msv3"
+  secondary_model: null
+
+retrieval:
+  k: 200
+  b: 50
+  mutual_knn: true
+
+local:
+  wildlife_tools_channels: ["wt_superpoint_lg", "wt_aliked_lg", "wt_disk_lg"]
+  kornia_channels: ["kornia_keynet_adalam", "kornia_disk_adalam"]
+  use_ransac_collector: false
+
+fusion:
+  method: "powell_linear"
+  use_connectivity_in_objective: false
+  optimize_alpha: true
+  alpha_initial: 0.5
+
+clustering:
+  # Historical grid from experiment 001 (explicit for strict reproducibility).
+  agglo_threshold_grid:
+    [
+      0.10, 0.125, 0.15, 0.175, 0.20, 0.225, 0.25, 0.275, 0.30, 0.325, 0.35,
+      0.375, 0.40, 0.425, 0.45, 0.475, 0.50, 0.525, 0.55, 0.575, 0.60, 0.625,
+      0.65, 0.675, 0.70, 0.725, 0.75, 0.775, 0.80, 0.825, 0.85, 0.875, 0.90
+    ]
+
+runtime:
+  device: "cuda"
+
+logging:
+  save_dir: "experiments/all/005-b050-threshold-grid-expansion/artifacts/b050-grid-default"
+  wandb_project: null

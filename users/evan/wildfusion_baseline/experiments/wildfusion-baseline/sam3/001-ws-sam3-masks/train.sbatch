@@ -19,11 +19,24 @@ echo "Node: $SLURM_NODELIST"
 echo "Start time: $(date)"
 echo "Working directory: $(pwd)"
 
+if [[ -z "${SLURM_JOB_ID:-}" || -z "${TMPDIR:-}" ]]; then
+    echo "SLURM_JOB_ID and TMPDIR must be set"
+    exit 1
+fi
+
+export UV_PROJECT_ENVIRONMENT="${TMPDIR}/${SLURM_JOB_ID}/.venv"
+export UV_LINK_MODE=copy
+export UV_COMPILE_BYTECODE=1
+export PYTHONPYCACHEPREFIX="${TMPDIR}/${SLURM_JOB_ID}/pycache"
+export HF_HOME="${HOME}/scratch/animalclef-2026/.cache/huggingface"
+export TORCH_HOME="${HOME}/scratch/animalclef-2026/.cache/torch"
+mkdir -p "${PYTHONPYCACHEPREFIX}"
+
 # Navigate to repo root
 cd /mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/wildfusion_baseline
 
 # Sync environment (adjust as needed)
-uv sync --extra sam3
+uv sync --frozen --extra sam3
 
 # Artifacts directory
 EXPERIMENT_DIR="/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/wildfusion_baseline/experiments/wildfusion-baseline/sam3/001-ws-sam3-masks"

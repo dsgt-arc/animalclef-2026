@@ -32,6 +32,29 @@ sbatch experiments/001-megadescriptor-shark-baseline/train.sbatch
 # Check job status
 squeue -u $USER
 ```
+
+## Faster Startup (HPC)
+
+Point the project `.venv` to scratch to reduce import startup latency on BeeGFS:
+
+```bash
+cd users/evan/wildfusion_baseline
+
+# One-time move + symlink
+mv .venv ".venv_beegfs_backup_$(date +%Y%m%d_%H%M%S)"
+ln -s ~/scratch/animalclef-2026/.venv .venv
+
+# One-time sync with bytecode precompile
+export UV_PROJECT_ENVIRONMENT=~/scratch/animalclef-2026/.venv
+export UV_LINK_MODE=copy
+export UV_COMPILE_BYTECODE=1
+export PYTHONPYCACHEPREFIX=~/scratch/animalclef-2026/.pycache
+uv sync --frozen
+
+# Run script
+scripts/run_global_fusion.sh
+```
+
 ## Check Results
 ~/scratch/animalclef
 

@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=67", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "animalclef-2026"
+version = "0.0.0"
+description = "Evans's workspace"
+readme = "README.md"
+authors = [
+  { name = "Evan Smith", email = "esmith446@gatech.edu" }
+]
+requires-python = ">=3.11"
+dependencies = [
+  "luigi",
+  "scikit-learn>=1.4",
+  "numpy>=1.26",
+  "pandas>=2.1",
+  "pillow>=10.0",
+  "tqdm>=4.66",
+  "pyyaml>=6.0",
+  "scipy>=1.10",
+  "timm>=1.0.20",
+  "torch>=2.2",
+  "torchvision>=0.17",
+  "transformers>=4.47.0,<4.56",
+  "accelerate>=0.33.0",
+  "typer",
+  "wildlife-datasets>=1.0.0",
+  "wildlife-tools",
+  "kaggle>=1.6",
+  "pycocotools>=2.0.7",
+  "huggingface-hub",
+  "safetensors",
+  "opencv-python",
+  "kornia",
+  "lightglue",
+  "jupyter",
+]
+
+[project.scripts]
+animalclef-pipeline = "animalclef_pipeline.main:main"
+
+[project.optional-dependencies]
+yolo = ["ultralytics>=8.2"]
+
+# add project scripts
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.uv]
+compile-bytecode = true
+link-mode = "copy"
+
+[tool.uv.sources]
+# Install the latest wildlife-tools (includes WildFusion + gluefactory/LightGlue updates).
+wildlife-tools = { git = "https://github.com/WildlifeDatasets/wildlife-tools" }

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+
+#for ChatGPT 5.2 Pro
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+output_name="${1:-zipped_file.zip}"
+output_path="${repo_root}/${output_name}"
+
+cd "${repo_root}"
+
+zip -r "${output_path}" src pyproject.toml README.md experiments \
+  -x 'src/animalclef_2026.egg-info/*' 'src/animalclef_2026.egg-info' '*/__pycache__/*' '*.pyc'
+
+echo "Created ${output_path}"
+echo
+unzip -l "${output_path}"
