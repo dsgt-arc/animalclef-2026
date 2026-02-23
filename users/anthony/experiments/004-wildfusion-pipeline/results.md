@@ -9,7 +9,7 @@
 |------|-------------|----------:|-------|
 | 2026-02-19 | WildFusion v1: cosine backfill + isotonic cal, 5 extractors, HDBSCAN, B=20 | 0.113 | Baseline MegaDescriptor-L-384 = 0.194, top = 0.307 |
 | 2026-02-19 | v1 + Louvain for TexasHornedLizards only (B=274) | 0.126 | |
-| 2026-02-22 | v2: Full test-test Louvain (B=n_test), cluster-first-then-match, all species | pending | 69 total clusters, 0 singletons |
+| 2026-02-22 | v2: Full test-test Louvain (B=n_test), cluster-first-then-match, all species | 0.206 | 69 total clusters, 0 singletons |
 
 ## 1. Summary (v2 — Louvain, B=n_test)
 
