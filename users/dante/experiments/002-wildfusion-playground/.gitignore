@@ -1,0 +1,14 @@
+# uv
+.venv/
+
+# environment
+.env
+.venv
+venv/
+env/
+
+# job logs
+logs/*.out
+
+# artifacts (large binary output)
+artifacts/

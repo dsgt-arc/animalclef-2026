@@ -121,6 +121,10 @@ https://africancarnivore.wildbook.org/ <br />
 ### links
 https://remi.flamary.com/cours/tuto_otml.html <br />
 
+### Packages
+https://luigi.readthedocs.io/en/stable/running_luigi.html <br />
+https://docs.python.org/3/library/multiprocessing.html <br />
+
 
 ## Next Steps
 * modify and get code with cli working on pace
