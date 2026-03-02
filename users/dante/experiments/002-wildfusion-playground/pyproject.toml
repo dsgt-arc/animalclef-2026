@@ -1,7 +1,7 @@
 [project]
-name = "wildfusion-pipeline"
+name = "wildfusion-playground"
 version = "0.0.1"
-description = "WildFusion clustering pipeline for AnimalCLEF2026"
+description = "WildFusion clustering playground (AnimalCLEF2026)"
 requires-python = ">=3.11"
 dependencies = [
     "torch",
