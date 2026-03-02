@@ -1,4 +1,4 @@
-"""Wildfusion Playground CLI (luigi + cached artifacts)"""
+"""WildFusion Playground CLI (luigi + cached artifacts)"""
 
 # leverage multiple processors
 import multiprocessing
