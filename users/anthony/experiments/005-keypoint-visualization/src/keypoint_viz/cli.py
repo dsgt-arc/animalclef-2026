@@ -23,7 +23,7 @@ SPECIES_LIST = [
 ]
 
 
-@app.command()
+@app.command("run")
 def run(
     data_root: Path = typer.Option(..., help="Path to animal-clef-2026 data directory"),
     n_images: int = typer.Option(5, help="Number of images per species"),
