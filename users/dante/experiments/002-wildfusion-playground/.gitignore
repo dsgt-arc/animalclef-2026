@@ -1,5 +1,5 @@
-# uv
-.venv/
+# artifacts (large binary output)
+artifacts/
 
 # environment
 .env
@@ -10,5 +10,12 @@ env/
 # job logs
 logs/*.out
 
-# artifacts (large binary output)
-artifacts/
+# python cache
+.pytest_cache
+
+# temp
+test_tmp
+
+# uv
+.venv/
+

@@ -36,4 +36,5 @@ packages = ["src/wildfusion_pipeline"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 addopts = "-v --tb=short"

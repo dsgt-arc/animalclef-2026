@@ -30,9 +30,9 @@ class BaseTask(luigi.Task):
         """Check if current species has available training data"""
         return str(self.species) in SPECIES_WITH_TRAIN
     
-def output_path(self, *parts) -> luigi.LocalTarget:
-    """Construct output path under artifact_root/species/parts..., return LocalTarget"""
-    path = Path(self.artifact_root) / self.species / Path(*parts)
-    # auto-create directory if non-existant
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return luigi.LocalTarget(str(path))
+    def output_path(self, *parts):
+        """Construct output path under artifact_root/species/parts..., return LocalTarget"""
+        path = Path(self.artifact_root) / self.species / Path(*parts)
+        # auto-create directory if non-existant
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return luigi.LocalTarget(str(path))
