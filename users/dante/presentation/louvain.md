@@ -108,9 +108,3 @@ end function
 **-** can occasionally generate arbitrarily badly connected communities ie disconnected communities
 
 **-** superseded by **Leiden algorithm** that fixes some of these issues see https://en.wikipedia.org/wiki/Leiden_algorithm
-
-
-
-
-
-

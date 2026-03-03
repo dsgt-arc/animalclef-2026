@@ -1,0 +1,33 @@
+# Per-species pipeline configuration for AnimalCLEF2026.
+# CLI flags override these values when specified.
+#
+# shortlist_B = n_test gives full test-test LightGlue scoring for each species,
+# enabling high-quality kNN graphs for Louvain community detection.
+
+defaults:
+  shortlist_B: 20
+  threshold: 0.5
+  min_cluster_size: 2
+  num_shards: 10
+  cluster_method: louvain
+  knn_k: 15
+  louvain_resolution: 1.0
+  extractor_weights:
+    megadescriptor: 0.5
+    superpoint: 1.0
+    disk: 1.0
+    aliked: 1.0
+    sift: 1.0
+
+species:
+  LynxID2025:
+    shortlist_B: 946  # full test-test (946 test images)
+
+  SalamanderID2025:
+    shortlist_B: 689  # full test-test (689 test images)
+
+  SeaTurtleID2022:
+    shortlist_B: 500  # full test-test (500 test images)
+
+  TexasHornedLizards:
+    shortlist_B: 274  # full test-test (274 test images)

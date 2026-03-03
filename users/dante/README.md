@@ -1,5 +1,8 @@
 # Danté's workspace
 
+## Project Timeline
+https://docs.google.com/document/d/1VrqoBGdIsPd8fdjdbW2SQRSDdDxw5WpCZZKjevWNnWQ/edit?tab=t.0
+
 ## WildlifeDatasets / wildlife-tools
 ### Baselines
 * fusion: calibrates combo of local + global
