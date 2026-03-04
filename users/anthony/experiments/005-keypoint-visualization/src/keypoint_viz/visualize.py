@@ -65,18 +65,15 @@ def draw_keypoints_overlay(
 
     ax.imshow(image_resized)
     if len(kp) > 0:
-        scatter = ax.scatter(
+        ax.scatter(
             kp[:, 0],
             kp[:, 1],
-            c=sc_norm,
-            cmap="viridis",
+            c="red",
             s=sizes,
-            alpha=0.7,
-            edgecolors="white",
+            alpha=0.8,
+            edgecolors="darkred",
             linewidths=0.3,
         )
-        if own_fig:
-            plt.colorbar(scatter, ax=ax, label="Score", shrink=0.8)
 
     n_display = len(kp)
     ax.set_title(f"{extractor_name} ({n_display} kp)", fontsize=10)
@@ -100,7 +97,10 @@ def draw_comparison_grid(
     top_k: int | None = None,
     output_path: Path | None = None,
 ) -> plt.Figure | None:
-    """Draw a 1x4 comparison grid: Original + one panel per extractor.
+    """Draw a comparison grid: Original + one panel per extractor.
+
+    Uses 2x2 layout when there are 4 panels (1 original + 3 extractors),
+    otherwise falls back to a single-row layout.
 
     Args:
         image: PIL image
@@ -112,7 +112,13 @@ def draw_comparison_grid(
         The matplotlib Figure
     """
     n_panels = 1 + len(extractor_results)
-    fig, axes = plt.subplots(1, n_panels, figsize=(5 * n_panels, 5))
+    if n_panels == 4:
+        fig, axes_2d = plt.subplots(2, 2, figsize=(10, 10))
+        axes = axes_2d.flatten()
+    else:
+        fig, axes = plt.subplots(1, n_panels, figsize=(5 * n_panels, 5))
+        if n_panels == 1:
+            axes = [axes]
 
     # Original image
     axes[0].imshow(image.resize((512, 512)))

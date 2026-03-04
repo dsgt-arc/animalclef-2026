@@ -9,6 +9,12 @@ import typer
 from PIL import Image
 from tqdm import tqdm
 
+from .analyze import (
+    load_all_keypoints,
+    plot_score_distributions,
+    plot_spatial_heatmaps,
+    plot_threshold_sweep,
+)
 from .extract import EXTRACTORS, build_extractor, extract_keypoints, keypoints_to_json
 from .select import select_images
 from .visualize import draw_comparison_grid, draw_keypoints_overlay
@@ -127,6 +133,40 @@ def run(
         )
 
     typer.echo(f"\nArtifacts saved to {output_dir.resolve()}")
+
+
+@app.command("analyze")
+def analyze(
+    output_dir: Path = typer.Option(
+        Path("artifacts"), help="Output directory containing keypoints/"
+    ),
+    n_bins: int = typer.Option(32, help="Number of bins for spatial heatmaps"),
+    n_thresholds: int = typer.Option(50, help="Number of threshold steps for sweep"),
+):
+    """Analyze extracted keypoints and generate summary plots."""
+    keypoints_dir = output_dir / "keypoints"
+    if not keypoints_dir.exists():
+        typer.echo(f"Error: keypoints directory not found at {keypoints_dir}")
+        raise typer.Exit(1)
+
+    typer.echo(f"Loading keypoints from {keypoints_dir}...")
+    data = load_all_keypoints(keypoints_dir)
+
+    n_extractors = len(data)
+    n_total = sum(len(imgs) for ext in data.values() for imgs in ext.values())
+    typer.echo(f"Loaded {n_total} keypoint files across {n_extractors} extractors")
+
+    typer.echo("Plotting score distributions...")
+    plot_score_distributions(data, output_dir)
+
+    typer.echo("Plotting threshold sweep...")
+    plot_threshold_sweep(data, output_dir, n_thresholds=n_thresholds)
+
+    typer.echo("Plotting spatial heatmaps...")
+    plot_spatial_heatmaps(data, output_dir, n_bins=n_bins)
+
+    analysis_dir = output_dir / "analysis"
+    typer.echo(f"\nAnalysis plots saved to {analysis_dir.resolve()}")
 
 
 def main():

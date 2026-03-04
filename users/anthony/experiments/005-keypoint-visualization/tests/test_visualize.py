@@ -85,3 +85,17 @@ def test_comparison_grid_returns_figure(dummy_image, dummy_keypoints, dummy_scor
     import matplotlib.pyplot as plt
 
     plt.close(fig)
+
+
+def test_comparison_grid_2x2_layout(dummy_image, dummy_keypoints, dummy_scores):
+    """3 extractors produce a 2x2 grid (4 panels)."""
+    results = {
+        f"ext_{i}": {"keypoints": dummy_keypoints, "keypoint_scores": dummy_scores}
+        for i in range(3)
+    }
+    fig = draw_comparison_grid(dummy_image, results)
+    assert fig is not None
+    assert len(fig.axes) == 4
+    import matplotlib.pyplot as plt
+
+    plt.close(fig)

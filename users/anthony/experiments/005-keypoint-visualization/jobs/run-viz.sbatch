@@ -49,12 +49,21 @@ echo ""
 
 # Run keypoint visualization
 echo "=== Running kpviz ==="
-uv run kpviz \
+uv run kpviz run \
     --data-root "$DATA_DIR" \
     --n-images 5 \
     --top-k 100 \
     --device cuda \
     --output-dir artifacts
+
+echo ""
+echo "=== Running analysis ==="
+uv run kpviz analyze --output-dir artifacts
+
+echo ""
+echo "=== Compressing PNGs with oxipng ==="
+find artifacts/ -name "*.png" -print0 | xargs -0 -P"${SLURM_CPUS_PER_TASK:-4}" oxipng -o4 -q
+echo "Done."
 
 echo ""
 echo "=== Complete ==="
@@ -65,3 +74,4 @@ echo "Outputs:"
 find artifacts/ -name "*.png" | wc -l | xargs -I{} echo "  {} PNG files generated"
 find artifacts/ -name "*.json" | wc -l | xargs -I{} echo "  {} JSON files generated"
 ls -lhR artifacts/comparisons/ 2>/dev/null || echo "  (no comparisons found)"
+ls -lh artifacts/analysis/ 2>/dev/null || echo "  (no analysis found)"
