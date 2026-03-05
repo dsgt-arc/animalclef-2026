@@ -99,7 +99,7 @@ def segment(
     ),
     device: str = typer.Option("auto", help="Device: auto, cuda, or cpu"),
     max_images: int | None = typer.Option(None, help="Limit images for smoke test"),
-    model_id: str = typer.Option("facebook/sam2.1-hiera-large", help="SAM model ID"),
+    model_id: str = typer.Option("facebook/sam2.1-hiera-small", help="SAM model ID"),
     overwrite: bool = typer.Option(False, help="Overwrite existing masks"),
 ):
     """Run SAM segmentation to generate lizard masks."""

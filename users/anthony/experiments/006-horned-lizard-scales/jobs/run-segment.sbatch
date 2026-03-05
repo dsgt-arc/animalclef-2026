@@ -12,7 +12,7 @@
 
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$SLURM_SUBMIT_DIR"
 mkdir -p logs
 
 export UV_LINK_MODE=copy

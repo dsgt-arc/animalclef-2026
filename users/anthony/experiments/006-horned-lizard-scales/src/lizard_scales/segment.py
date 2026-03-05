@@ -18,54 +18,33 @@ def _resolve_device(device: str) -> str:
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
-def _union_instance_masks(outputs, threshold: float = 0.5) -> np.ndarray | None:
-    """Merge per-instance SAM outputs into a single binary mask."""
-    masks = []
-    for out in outputs:
-        if out.get("score", 1.0) >= threshold:
-            mask = np.array(out["mask"])
-            if mask.ndim == 3:
-                mask = mask.any(axis=-1)
-            masks.append(mask)
-
-    if not masks:
-        return None
-
-    union = masks[0].astype(bool)
-    for m in masks[1:]:
-        union |= m.astype(bool)
-    return union
-
-
 def generate_masks(
     image_dir: Path,
     output_dir: Path,
-    prompts: list[str] | None = None,
-    model_id: str = "facebook/sam2.1-hiera-large",
+    model_id: str = "facebook/sam2.1-hiera-small",
     device: str = "auto",
     max_images: int | None = None,
     overwrite: bool = False,
-    score_threshold: float = 0.5,
+    points_per_batch: int = 32,
 ) -> int:
-    """Generate binary segmentation masks for lizard images using SAM.
+    """Generate binary segmentation masks for lizard images using SAM2.
+
+    Uses automatic mask generation (no text prompts), then picks the
+    largest mask as the lizard body.
 
     Args:
         image_dir: directory containing .jpg images.
-        output_dir: directory to save binary mask PNGs.
-        prompts: text prompts for SAM (default: ["lizard"]).
-        model_id: HuggingFace model ID for SAM.
+        output_dir: directory to save binary mask PNGs (same size as input).
+        model_id: HuggingFace model ID for SAM2.
         device: "auto", "cuda", or "cpu".
         max_images: limit number of images to process.
         overwrite: if False, skip images with existing masks.
-        score_threshold: minimum instance score to keep.
+        points_per_batch: points per batch for mask generation (lower = less VRAM).
 
     Returns:
         Number of masks saved.
     """
     from transformers import pipeline
-
-    if prompts is None:
-        prompts = ["lizard"]
 
     device = _resolve_device(device)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -88,24 +67,40 @@ def generate_masks(
             continue
 
         image = Image.open(img_path).convert("RGB")
-        outputs = pipe(image, points_per_batch=64)
+        orig_size = image.size  # (W, H)
 
-        # Get the masks from the output
-        if isinstance(outputs, dict) and "masks" in outputs:
-            masks = outputs["masks"]
-            # Take largest mask (usually the main subject)
-            if masks:
-                areas = [np.array(m).sum() for m in masks]
-                best_idx = np.argmax(areas)
-                mask = np.array(masks[best_idx]).astype(bool)
+        try:
+            outputs = pipe(image, points_per_batch=points_per_batch)
+        except RuntimeError as e:
+            if "out of memory" in str(e).lower():
+                # Retry at half resolution
+                import torch
+
+                torch.cuda.empty_cache()
+                small = image.resize((orig_size[0] // 2, orig_size[1] // 2))
+                outputs = pipe(small, points_per_batch=points_per_batch)
             else:
-                mask = np.ones(np.array(image).shape[:2], dtype=bool)
+                raise
+
+        # Extract largest mask
+        if isinstance(outputs, dict) and "masks" in outputs and outputs["masks"]:
+            masks = outputs["masks"]
+            areas = [np.array(m).sum() for m in masks]
+            best_idx = int(np.argmax(areas))
+            mask = np.array(masks[best_idx]).astype(bool)
         else:
-            mask = np.ones(np.array(image).shape[:2], dtype=bool)
+            # Fallback: all-ones mask
+            mask = np.ones((orig_size[1], orig_size[0]), dtype=bool)
+
+        # Resize mask back to original image size if needed
+        if mask.shape != (orig_size[1], orig_size[0]):
+            mask_img = Image.fromarray(mask.astype(np.uint8) * 255)
+            mask_img = mask_img.resize(orig_size, Image.NEAREST)
+            mask = np.array(mask_img) > 127
 
         # Save as binary PNG
-        mask_img = Image.fromarray((mask.astype(np.uint8) * 255))
-        mask_img.save(mask_path)
+        out_img = Image.fromarray(mask.astype(np.uint8) * 255)
+        out_img.save(mask_path)
         saved += 1
 
     return saved
