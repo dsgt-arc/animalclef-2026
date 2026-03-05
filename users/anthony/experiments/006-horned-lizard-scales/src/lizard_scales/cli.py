@@ -7,7 +7,7 @@ import typer
 from PIL import Image
 from tqdm import tqdm
 
-from .detect import detect_watershed
+from .detect import detect_watershed_tiled
 from .lattice import (
     build_lattice,
     classify_dark_light,
@@ -22,7 +22,7 @@ from .visualize import draw_lattice_debug, draw_lattice_overlay, draw_scale_over
 app = typer.Typer(help="Horned lizard scale detection for AnimalCLEF 2026")
 
 DEFAULT_IMAGE_DIR = Path(
-    "~/scratch/animalclef-2026/data/animal-clef-2026/TexasHornedLizards"
+    "~/scratch/animalclef-2026/data/animal-clef-2026/images/TexasHornedLizards/test"
 )
 
 
@@ -33,6 +33,8 @@ def _process_image(
     max_area: float,
     min_distance: int,
     area_ratio_max: float,
+    tile_size: int,
+    tile_overlap: int,
 ) -> tuple[list, list, list, list]:
     """Run the full pipeline on one image, returning intermediate results for debugging.
 
@@ -40,9 +42,14 @@ def _process_image(
         (all_detections, filtered_detections, lattice_detections, lattice_edges)
     """
 
-    # Step 1: Watershed
-    all_dets = detect_watershed(
-        image, min_area=min_area, max_area=max_area, min_distance=min_distance
+    # Step 1: Tiled watershed
+    all_dets = detect_watershed_tiled(
+        image,
+        tile_size=tile_size,
+        overlap=tile_overlap,
+        min_area=min_area,
+        max_area=max_area,
+        min_distance=min_distance,
     )
 
     # Step 2: Median area filter
@@ -74,9 +81,11 @@ def detect(
     area_ratio_max: float = typer.Option(
         2.0, help="Max area ratio for Delaunay edge filtering"
     ),
+    tile_size: int = typer.Option(512, help="Tile size for chunked watershed"),
+    tile_overlap: int = typer.Option(64, help="Overlap between adjacent tiles"),
     max_images: int | None = typer.Option(None, help="Limit images for smoke test"),
 ):
-    """Run watershed → lattice → classify → save JSON."""
+    """Run tiled watershed → lattice → classify → save JSON."""
     image_dir = image_dir.expanduser()
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -84,7 +93,10 @@ def detect(
     if max_images is not None:
         image_paths = image_paths[:max_images]
 
-    typer.echo(f"Detecting scales on {len(image_paths)} images")
+    typer.echo(
+        f"Detecting scales on {len(image_paths)} images "
+        f"(tile={tile_size}, overlap={tile_overlap})"
+    )
 
     for img_path in tqdm(image_paths, desc="Detecting"):
         image_id = img_path.stem
@@ -97,6 +109,8 @@ def detect(
             max_area,
             min_distance,
             area_ratio_max,
+            tile_size,
+            tile_overlap,
         )
 
         data = lattice_to_json(image_id, lattice_dets, lattice_edges, image.shape[:2])
@@ -124,6 +138,12 @@ def visualize(
     min_distance: int = typer.Option(5, help="Watershed min distance (for debug mode)"),
     area_ratio_max: float = typer.Option(
         2.0, help="Delaunay area ratio max (for debug mode)"
+    ),
+    tile_size: int = typer.Option(
+        512, help="Tile size (for debug mode, must match detect)"
+    ),
+    tile_overlap: int = typer.Option(
+        64, help="Tile overlap (for debug mode, must match detect)"
     ),
     max_images: int | None = typer.Option(None, help="Limit images for smoke test"),
 ):
@@ -188,6 +208,8 @@ def visualize(
                 max_area,
                 min_distance,
                 area_ratio_max,
+                tile_size,
+                tile_overlap,
             )
             draw_lattice_debug(
                 image,
@@ -214,6 +236,8 @@ def run(
     max_area: float = typer.Option(5000.0, help="Maximum watershed region area"),
     min_distance: int = typer.Option(5, help="Min distance between watershed markers"),
     area_ratio_max: float = typer.Option(2.0, help="Max area ratio for Delaunay edges"),
+    tile_size: int = typer.Option(512, help="Tile size for chunked watershed"),
+    tile_overlap: int = typer.Option(64, help="Overlap between adjacent tiles"),
     max_images: int | None = typer.Option(None, help="Limit images"),
 ):
     """Run full pipeline: detect → visualize (with debug grids by default)."""
@@ -230,6 +254,8 @@ def run(
         max_area=max_area,
         min_distance=min_distance,
         area_ratio_max=area_ratio_max,
+        tile_size=tile_size,
+        tile_overlap=tile_overlap,
         max_images=max_images,
     )
 
@@ -244,6 +270,8 @@ def run(
         max_area=max_area,
         min_distance=min_distance,
         area_ratio_max=area_ratio_max,
+        tile_size=tile_size,
+        tile_overlap=tile_overlap,
         max_images=max_images,
     )
 

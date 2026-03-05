@@ -92,3 +92,84 @@ def detect_watershed(
         )
 
     return detections
+
+
+def _nms_dedup(
+    detections: list[ScaleDetection], overlap_radius: float = 8.0
+) -> list[ScaleDetection]:
+    """Merge detections within overlap_radius by centroid proximity.
+
+    Keeps the detection with the larger area when two overlap.
+    """
+    if not detections:
+        return []
+
+    # Sort by area descending so larger detections are kept
+    sorted_dets = sorted(detections, key=lambda d: d.area, reverse=True)
+    kept: list[ScaleDetection] = []
+
+    for det in sorted_dets:
+        is_dup = False
+        for k in kept:
+            dist = np.sqrt((det.cx - k.cx) ** 2 + (det.cy - k.cy) ** 2)
+            if dist < overlap_radius:
+                is_dup = True
+                break
+        if not is_dup:
+            kept.append(det)
+
+    return kept
+
+
+def detect_watershed_tiled(
+    image: np.ndarray,
+    tile_size: int = 512,
+    overlap: int = 64,
+    min_area: float = 20.0,
+    max_area: float = 5000.0,
+    min_distance: int = 5,
+) -> list[ScaleDetection]:
+    """Run watershed on overlapping tiles, then deduplicate.
+
+    For large images, running watershed on the full image is too slow.
+    This splits the image into tiles with overlap, runs watershed per tile,
+    offsets detections to image coordinates, and deduplicates via NMS.
+
+    Args:
+        image: (H, W, 3) uint8 RGB or (H, W) grayscale.
+        tile_size: size of each tile in pixels.
+        overlap: overlap between adjacent tiles in pixels.
+        min_area: minimum region area to keep.
+        max_area: maximum region area to keep.
+        min_distance: minimum distance between local minima markers.
+
+    Returns:
+        Deduplicated list of ScaleDetection in image coordinates.
+    """
+    h, w = image.shape[:2]
+
+    # If image fits in one tile, just run directly
+    if h <= tile_size and w <= tile_size:
+        return detect_watershed(image, min_area, max_area, min_distance)
+
+    stride = tile_size - overlap
+    all_dets: list[ScaleDetection] = []
+
+    for y0 in range(0, h, stride):
+        for x0 in range(0, w, stride):
+            y1 = min(y0 + tile_size, h)
+            x1 = min(x0 + tile_size, w)
+            tile = image[y0:y1, x0:x1]
+
+            tile_dets = detect_watershed(tile, min_area, max_area, min_distance)
+
+            # Offset to image coordinates
+            for d in tile_dets:
+                d.cx += x0
+                d.cy += y0
+                d.boundary = [(bx + x0, by + y0) for bx, by in d.boundary]
+
+            all_dets.extend(tile_dets)
+
+    # Deduplicate detections from overlapping tiles
+    return _nms_dedup(all_dets)
