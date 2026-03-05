@@ -1,5 +1,7 @@
 """CLI for horned lizard scale detection: lizard-scales."""
 
+from __future__ import annotations
+
 from pathlib import Path
 
 import numpy as np
@@ -26,9 +28,30 @@ DEFAULT_IMAGE_DIR = Path(
 )
 
 
+def _load_mask(
+    mask_dir: Path | None, image_id: str, shape: tuple[int, int]
+) -> np.ndarray | None:
+    """Load binary mask if mask_dir is provided and file exists."""
+    if mask_dir is None:
+        return None
+    mask_path = mask_dir / f"{image_id}.png"
+    if not mask_path.exists():
+        return None
+    mask = np.array(Image.open(mask_path).convert("L")) > 127
+    # Resize mask if it doesn't match image shape
+    if mask.shape != shape:
+        import cv2
+
+        mask = cv2.resize(
+            mask.astype(np.uint8), (shape[1], shape[0]), interpolation=cv2.INTER_NEAREST
+        ).astype(bool)
+    return mask
+
+
 def _process_image(
     image: np.ndarray,
     image_id: str,
+    mask: np.ndarray | None,
     min_area: float,
     max_area: float,
     min_distance: int,
@@ -42,9 +65,10 @@ def _process_image(
         (all_detections, filtered_detections, lattice_detections, lattice_edges)
     """
 
-    # Step 1: Tiled watershed
+    # Step 1: Tiled watershed (with optional mask)
     all_dets = detect_watershed_tiled(
         image,
+        mask=mask,
         tile_size=tile_size,
         overlap=tile_overlap,
         min_area=min_area,
@@ -65,10 +89,45 @@ def _process_image(
     return all_dets, filtered, lattice_dets, lattice_edges
 
 
+@app.command("segment")
+def segment(
+    image_dir: Path = typer.Option(
+        DEFAULT_IMAGE_DIR, help="Directory containing lizard images"
+    ),
+    output_dir: Path = typer.Option(
+        Path("artifacts/masks"), help="Output directory for mask PNGs"
+    ),
+    device: str = typer.Option("auto", help="Device: auto, cuda, or cpu"),
+    max_images: int | None = typer.Option(None, help="Limit images for smoke test"),
+    model_id: str = typer.Option("facebook/sam2.1-hiera-large", help="SAM model ID"),
+    overwrite: bool = typer.Option(False, help="Overwrite existing masks"),
+):
+    """Run SAM segmentation to generate lizard masks."""
+    from .segment import generate_masks
+
+    image_dir = image_dir.expanduser()
+
+    typer.echo(f"Segmenting images from {image_dir}")
+    typer.echo(f"Model: {model_id}, Device: {device}")
+
+    saved = generate_masks(
+        image_dir=image_dir,
+        output_dir=output_dir,
+        model_id=model_id,
+        device=device,
+        max_images=max_images,
+        overwrite=overwrite,
+    )
+    typer.echo(f"Saved {saved} masks to {output_dir}")
+
+
 @app.command("detect")
 def detect(
     image_dir: Path = typer.Option(
         DEFAULT_IMAGE_DIR, help="Directory containing lizard images"
+    ),
+    mask_dir: Path | None = typer.Option(
+        None, help="Directory containing mask PNGs (from segment step)"
     ),
     output_dir: Path = typer.Option(
         Path("artifacts/detections"), help="Output directory for detection JSONs"
@@ -85,7 +144,11 @@ def detect(
     tile_overlap: int = typer.Option(64, help="Overlap between adjacent tiles"),
     max_images: int | None = typer.Option(None, help="Limit images for smoke test"),
 ):
-    """Run tiled watershed → lattice → classify → save JSON."""
+    """Run tiled watershed → lattice → classify → save JSON.
+
+    If --mask-dir is provided, watershed is restricted to the masked region,
+    which dramatically reduces false detections on background.
+    """
     image_dir = image_dir.expanduser()
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -93,18 +156,21 @@ def detect(
     if max_images is not None:
         image_paths = image_paths[:max_images]
 
+    mask_status = f"masks from {mask_dir}" if mask_dir else "no masks"
     typer.echo(
         f"Detecting scales on {len(image_paths)} images "
-        f"(tile={tile_size}, overlap={tile_overlap})"
+        f"(tile={tile_size}, overlap={tile_overlap}, {mask_status})"
     )
 
     for img_path in tqdm(image_paths, desc="Detecting"):
         image_id = img_path.stem
         image = np.array(Image.open(img_path).convert("RGB"))
+        mask = _load_mask(mask_dir, image_id, image.shape[:2])
 
         _, _, lattice_dets, lattice_edges = _process_image(
             image,
             image_id,
+            mask,
             min_area,
             max_area,
             min_distance,
@@ -123,6 +189,9 @@ def detect(
 def visualize(
     image_dir: Path = typer.Option(
         DEFAULT_IMAGE_DIR, help="Directory containing lizard images"
+    ),
+    mask_dir: Path | None = typer.Option(
+        None, help="Directory containing mask PNGs (for debug mode)"
     ),
     detection_dir: Path = typer.Option(
         Path("artifacts/detections"), help="Directory containing detection JSONs"
@@ -149,8 +218,7 @@ def visualize(
 ):
     """Generate overlay PNGs from detection JSONs.
 
-    With --debug, also generates a 2x2 grid showing pipeline stages for
-    diagnosing where scales are being lost.
+    With --debug, also generates a 2x2 grid showing pipeline stages.
     """
     from .detect import ScaleDetection
 
@@ -201,9 +269,11 @@ def visualize(
 
         # Debug grid (re-runs pipeline to get intermediate results)
         if debug:
+            mask = _load_mask(mask_dir, image_id, image.shape[:2])
             all_dets, filtered, lattice_dets, lattice_edges = _process_image(
                 image,
                 image_id,
+                mask,
                 min_area,
                 max_area,
                 min_distance,
@@ -231,6 +301,10 @@ def run(
     artifacts_dir: Path = typer.Option(
         Path("artifacts"), help="Root artifacts directory"
     ),
+    segment_first: bool = typer.Option(
+        False, help="Run SAM segmentation before detection"
+    ),
+    device: str = typer.Option("auto", help="Device for SAM segmentation"),
     debug: bool = typer.Option(True, help="Generate debug grids"),
     min_area: float = typer.Option(20.0, help="Minimum watershed region area"),
     max_area: float = typer.Option(5000.0, help="Maximum watershed region area"),
@@ -240,15 +314,33 @@ def run(
     tile_overlap: int = typer.Option(64, help="Overlap between adjacent tiles"),
     max_images: int | None = typer.Option(None, help="Limit images"),
 ):
-    """Run full pipeline: detect → visualize (with debug grids by default)."""
+    """Run full pipeline: [segment →] detect → visualize."""
     image_dir = image_dir.expanduser()
+    mask_dir = artifacts_dir / "masks"
     detection_dir = artifacts_dir / "detections"
     viz_dir = artifacts_dir / "visualizations"
 
+    # Step 0: Segment (optional)
+    if segment_first:
+        typer.echo("=== Step 0: Segmentation ===")
+        segment(
+            image_dir=image_dir,
+            output_dir=mask_dir,
+            device=device,
+            max_images=max_images,
+        )
+        use_masks = mask_dir
+    else:
+        # Use masks if they already exist
+        use_masks = (
+            mask_dir if mask_dir.exists() and any(mask_dir.glob("*.png")) else None
+        )
+
     # Step 1: Detect
-    typer.echo("=== Step 1: Detection ===")
+    typer.echo("\n=== Step 1: Detection ===")
     detect(
         image_dir=image_dir,
+        mask_dir=use_masks,
         output_dir=detection_dir,
         min_area=min_area,
         max_area=max_area,
@@ -263,6 +355,7 @@ def run(
     typer.echo("\n=== Step 2: Visualization ===")
     visualize(
         image_dir=image_dir,
+        mask_dir=use_masks,
         detection_dir=detection_dir,
         output_dir=viz_dir,
         debug=debug,

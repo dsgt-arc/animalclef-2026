@@ -1,5 +1,7 @@
 """Watershed-based scale detection on full images."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 
 import cv2
@@ -22,18 +24,16 @@ class ScaleDetection:
 
 def detect_watershed(
     image: np.ndarray,
+    mask: np.ndarray | None = None,
     min_area: float = 20.0,
     max_area: float = 5000.0,
     min_distance: int = 5,
 ) -> list[ScaleDetection]:
-    """Detect candidate scale regions via watershed on full image.
-
-    Runs gradient-based watershed segmentation and returns all regions
-    within the area bounds. No mask needed — downstream lattice filtering
-    separates scales from background.
+    """Detect candidate scale regions via watershed.
 
     Args:
         image: (H, W, 3) uint8 RGB or (H, W) grayscale.
+        mask: optional (H, W) bool mask. If provided, only detect within masked region.
         min_area: minimum region area to keep.
         max_area: maximum region area to keep.
         min_distance: minimum distance between local minima markers.
@@ -47,20 +47,27 @@ def detect_watershed(
         gray = image.copy()
 
     gray_f = gray.astype(np.float64)
+    if mask is not None:
+        gray_f[~mask] = 0
 
     # Gradient magnitude for watershed
     sobel_x = ndimage.sobel(gray_f, axis=1)
     sobel_y = ndimage.sobel(gray_f, axis=0)
     gradient = np.hypot(sobel_x, sobel_y)
+    if mask is not None:
+        gradient[~mask] = 0
 
     # Local minima as markers
     smoothed = ndimage.gaussian_filter(gray_f, sigma=2.0)
     local_min = ndimage.minimum_filter(smoothed, size=min_distance * 2 + 1)
     markers = smoothed == local_min
+    if mask is not None:
+        markers &= mask
     labeled_markers, _ = ndimage.label(markers)
 
     # Watershed
-    labels = watershed(gradient, markers=labeled_markers)
+    ws_mask = mask if mask is not None else None
+    labels = watershed(gradient, markers=labeled_markers, mask=ws_mask)
 
     detections = []
     for label_id in range(1, labels.max() + 1):
@@ -73,6 +80,11 @@ def detect_watershed(
         ys, xs = np.where(region)
         cy = float(ys.mean())
         cx = float(xs.mean())
+
+        # Skip if centroid is outside mask
+        if mask is not None and not mask[int(cy), int(cx)]:
+            continue
+
         radius = float(np.sqrt(area / np.pi))
 
         # Extract boundary contour
@@ -123,6 +135,7 @@ def _nms_dedup(
 
 def detect_watershed_tiled(
     image: np.ndarray,
+    mask: np.ndarray | None = None,
     tile_size: int = 512,
     overlap: int = 64,
     min_area: float = 20.0,
@@ -137,6 +150,7 @@ def detect_watershed_tiled(
 
     Args:
         image: (H, W, 3) uint8 RGB or (H, W) grayscale.
+        mask: optional (H, W) bool mask. Tiles with no mask coverage are skipped.
         tile_size: size of each tile in pixels.
         overlap: overlap between adjacent tiles in pixels.
         min_area: minimum region area to keep.
@@ -150,7 +164,7 @@ def detect_watershed_tiled(
 
     # If image fits in one tile, just run directly
     if h <= tile_size and w <= tile_size:
-        return detect_watershed(image, min_area, max_area, min_distance)
+        return detect_watershed(image, mask, min_area, max_area, min_distance)
 
     stride = tile_size - overlap
     all_dets: list[ScaleDetection] = []
@@ -159,9 +173,18 @@ def detect_watershed_tiled(
         for x0 in range(0, w, stride):
             y1 = min(y0 + tile_size, h)
             x1 = min(x0 + tile_size, w)
-            tile = image[y0:y1, x0:x1]
 
-            tile_dets = detect_watershed(tile, min_area, max_area, min_distance)
+            # Skip tiles with no mask coverage
+            tile_mask = None
+            if mask is not None:
+                tile_mask = mask[y0:y1, x0:x1]
+                if not tile_mask.any():
+                    continue
+
+            tile = image[y0:y1, x0:x1]
+            tile_dets = detect_watershed(
+                tile, tile_mask, min_area, max_area, min_distance
+            )
 
             # Offset to image coordinates
             for d in tile_dets:
