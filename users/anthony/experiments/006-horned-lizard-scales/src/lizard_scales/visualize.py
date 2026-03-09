@@ -15,6 +15,21 @@ from .detect import ScaleDetection
 _COLORS = {"dark": "#1a237e", "light": "#ffd600", "unknown": "#888888"}
 _EDGE_COLOR = "#00bcd4"
 
+# Target < 100KB per image: low DPI + JPEG quality
+_SAVE_DPI = 72
+_SAVE_KWARGS = {"dpi": _SAVE_DPI, "bbox_inches": "tight"}
+
+
+def _save_fig(fig: plt.Figure, output_path: Path) -> None:
+    """Save figure as compressed JPEG (or PNG if path says so)."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    if output_path.suffix.lower() in (".jpg", ".jpeg"):
+        fig.savefig(output_path, pil_kwargs={"quality": 70}, **_SAVE_KWARGS)
+    else:
+        # For PNG, use low DPI to keep size down
+        fig.savefig(output_path, **_SAVE_KWARGS)
+    plt.close(fig)
+
 
 def draw_scale_overlay(
     image: np.ndarray,
@@ -49,9 +64,7 @@ def draw_scale_overlay(
     fig.tight_layout()
 
     if output_path:
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(output_path, dpi=150, bbox_inches="tight")
-        plt.close(fig)
+        _save_fig(fig, output_path)
         return None
     return fig
 
@@ -101,9 +114,7 @@ def draw_lattice_overlay(
     fig.tight_layout()
 
     if output_path:
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(output_path, dpi=150, bbox_inches="tight")
-        plt.close(fig)
+        _save_fig(fig, output_path)
         return None
     return fig
 
@@ -127,7 +138,7 @@ def draw_lattice_debug(
     4. Final lattice (largest connected component) with dark/light labels and edges —
        if a scale disappears here, the Delaunay filtering is too aggressive
     """
-    fig, axes = plt.subplots(2, 2, figsize=(14, 14))
+    fig, axes = plt.subplots(2, 2, figsize=(10, 10))
 
     # Panel 1: Original
     axes[0, 0].imshow(image)
@@ -202,8 +213,6 @@ def draw_lattice_debug(
     fig.tight_layout()
 
     if output_path:
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(output_path, dpi=150, bbox_inches="tight")
-        plt.close(fig)
+        _save_fig(fig, output_path)
         return None
     return fig

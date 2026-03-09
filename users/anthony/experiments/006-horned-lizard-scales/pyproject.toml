@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-sam = ["torch", "torchvision", "transformers"]
+sam = ["torch", "torchvision", "transformers", "timm"]
 
 [dependency-groups]
 dev = ["pytest"]

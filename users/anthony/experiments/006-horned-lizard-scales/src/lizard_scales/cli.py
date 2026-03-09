@@ -100,23 +100,31 @@ def segment(
     device: str = typer.Option("auto", help="Device: auto, cuda, or cpu"),
     max_images: int | None = typer.Option(None, help="Limit images for smoke test"),
     model_id: str = typer.Option("facebook/sam2.1-hiera-small", help="SAM model ID"),
+    detector_id: str = typer.Option(
+        "IDEA-Research/grounding-dino-base", help="GroundingDINO model ID"
+    ),
     overwrite: bool = typer.Option(False, help="Overwrite existing masks"),
+    detection_threshold: float = typer.Option(
+        0.1, help="GroundingDINO confidence threshold"
+    ),
 ):
-    """Run SAM segmentation to generate lizard masks."""
+    """Run Grounded SAM segmentation (GroundingDINO + SAM2) to generate lizard masks."""
     from .segment import generate_masks
 
     image_dir = image_dir.expanduser()
 
     typer.echo(f"Segmenting images from {image_dir}")
-    typer.echo(f"Model: {model_id}, Device: {device}")
+    typer.echo(f"SAM: {model_id}, Detector: {detector_id}, Device: {device}")
 
     saved = generate_masks(
         image_dir=image_dir,
         output_dir=output_dir,
         model_id=model_id,
+        detector_id=detector_id,
         device=device,
         max_images=max_images,
         overwrite=overwrite,
+        detection_threshold=detection_threshold,
     )
     typer.echo(f"Saved {saved} masks to {output_dir}")
 
