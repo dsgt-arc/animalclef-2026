@@ -102,14 +102,13 @@ def generate_masks(
     overwrite: bool = False,
     candidate_labels: list[str] | None = None,
     detection_threshold: float = 0.1,
-    **_kwargs,
 ) -> int:
     """Generate binary segmentation masks using Grounded SAM.
 
     Step 1: GroundingDINO detects the lizard bounding box.
     Step 2: SAM2 segments within that box.
 
-    Falls back to automatic mask generation (largest mask) if no detection.
+    Falls back to an all-ones mask if no detection is found.
 
     Args:
         image_dir: directory containing .jpg images.
@@ -186,10 +185,9 @@ def generate_masks(
                     detector, small, candidate_labels, threshold=detection_threshold
                 )
                 if box is not None:
-                    # Scale box back to original resolution
-                    box = [b * 2 for b in box]
+                    # Segment at half resolution to avoid repeated OOM
                     mask = _segment_with_box(
-                        sam_processor, sam_model, image, box, device
+                        sam_processor, sam_model, small, box, device
                     )
                     n_detected += 1
                 else:

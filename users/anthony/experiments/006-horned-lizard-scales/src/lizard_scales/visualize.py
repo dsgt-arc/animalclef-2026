@@ -5,6 +5,7 @@ import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
+from matplotlib.collections import LineCollection
 import numpy as np
 from pathlib import Path
 
@@ -79,15 +80,14 @@ def draw_lattice_overlay(
     fig, ax = plt.subplots(1, 1, figsize=(8, 8))
     ax.imshow(image)
 
-    # Draw edges
-    for i, j in edges:
-        ax.plot(
-            [detections[i].cx, detections[j].cx],
-            [detections[i].cy, detections[j].cy],
-            color=_EDGE_COLOR,
-            linewidth=0.5,
-            alpha=0.6,
-        )
+    # Draw edges using LineCollection for performance
+    if edges:
+        lines = [
+            [(detections[i].cx, detections[i].cy), (detections[j].cx, detections[j].cy)]
+            for i, j in edges
+        ]
+        lc = LineCollection(lines, colors=_EDGE_COLOR, linewidths=0.5, alpha=0.6)
+        ax.add_collection(lc)
 
     # Draw centroids
     if detections:
@@ -178,14 +178,16 @@ def draw_lattice_debug(
 
     # Panel 4: Final lattice
     axes[1, 1].imshow(image)
-    for i, j in lattice_edges:
-        axes[1, 1].plot(
-            [lattice_detections[i].cx, lattice_detections[j].cx],
-            [lattice_detections[i].cy, lattice_detections[j].cy],
-            color=_EDGE_COLOR,
-            linewidth=0.8,
-            alpha=0.6,
-        )
+    if lattice_edges:
+        lines = [
+            [
+                (lattice_detections[i].cx, lattice_detections[i].cy),
+                (lattice_detections[j].cx, lattice_detections[j].cy),
+            ]
+            for i, j in lattice_edges
+        ]
+        lc = LineCollection(lines, colors=_EDGE_COLOR, linewidths=0.8, alpha=0.6)
+        axes[1, 1].add_collection(lc)
     if lattice_detections:
         for label_val in ("dark", "light", "unknown"):
             subset = [d for d in lattice_detections if d.label == label_val]

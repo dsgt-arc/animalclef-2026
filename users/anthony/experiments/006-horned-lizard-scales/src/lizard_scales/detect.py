@@ -47,15 +47,15 @@ def detect_watershed(
         gray = image.copy()
 
     gray_f = gray.astype(np.float64)
-    if mask is not None:
-        gray_f[~mask] = 0
 
-    # Gradient magnitude for watershed
+    # Gradient magnitude for watershed — compute before masking to avoid
+    # spurious high-gradient edges at mask boundaries
     sobel_x = ndimage.sobel(gray_f, axis=1)
     sobel_y = ndimage.sobel(gray_f, axis=0)
     gradient = np.hypot(sobel_x, sobel_y)
     if mask is not None:
         gradient[~mask] = 0
+        gray_f[~mask] = 0
 
     # Local minima as markers
     smoothed = ndimage.gaussian_filter(gray_f, sigma=2.0)
@@ -87,19 +87,12 @@ def detect_watershed(
 
         radius = float(np.sqrt(area / np.pi))
 
-        # Extract boundary contour
-        eroded = ndimage.binary_erosion(region)
-        boundary_mask = region & ~eroded
-        by, bx = np.where(boundary_mask)
-        boundary = list(zip(bx.astype(float), by.astype(float)))
-
         detections.append(
             ScaleDetection(
                 cx=cx,
                 cy=cy,
                 area=float(area),
                 radius=radius,
-                boundary=boundary,
             )
         )
 
@@ -112,23 +105,30 @@ def _nms_dedup(
     """Merge detections within overlap_radius by centroid proximity.
 
     Keeps the detection with the larger area when two overlap.
+    Uses KDTree for O(n log n) performance instead of O(n²).
     """
     if not detections:
         return []
 
-    # Sort by area descending so larger detections are kept
+    from scipy.spatial import cKDTree
+
+    # Sort by area descending so larger detections are kept first
     sorted_dets = sorted(detections, key=lambda d: d.area, reverse=True)
+    points = np.array([[d.cx, d.cy] for d in sorted_dets])
+    tree = cKDTree(points)
+
+    suppressed = set()
     kept: list[ScaleDetection] = []
 
-    for det in sorted_dets:
-        is_dup = False
-        for k in kept:
-            dist = np.sqrt((det.cx - k.cx) ** 2 + (det.cy - k.cy) ** 2)
-            if dist < overlap_radius:
-                is_dup = True
-                break
-        if not is_dup:
-            kept.append(det)
+    for idx in range(len(sorted_dets)):
+        if idx in suppressed:
+            continue
+        kept.append(sorted_dets[idx])
+        # Suppress all nearby smaller detections
+        neighbors = tree.query_ball_point(points[idx], overlap_radius)
+        for n_idx in neighbors:
+            if n_idx > idx:  # only suppress later (smaller) detections
+                suppressed.add(n_idx)
 
     return kept
 
