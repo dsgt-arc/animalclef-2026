@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -19,7 +19,6 @@ class ScaleDetection:
     area: float  # region area in pixels
     radius: float  # approximate radius (sqrt(area/pi))
     label: str = "unknown"  # "dark", "light", or "unknown"
-    boundary: list[tuple[float, float]] = field(default_factory=list)
 
 
 def detect_watershed(
@@ -39,7 +38,7 @@ def detect_watershed(
         min_distance: minimum distance between local minima markers.
 
     Returns:
-        List of ScaleDetection with centroids, areas, and boundaries.
+        List of ScaleDetection with centroids and areas.
     """
     if image.ndim == 3:
         gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
@@ -57,10 +56,10 @@ def detect_watershed(
         gradient[~mask] = 0
         gray_f[~mask] = 0
 
-    # Local minima as markers
+    # Local minima as markers (use tolerance for float comparison)
     smoothed = ndimage.gaussian_filter(gray_f, sigma=2.0)
     local_min = ndimage.minimum_filter(smoothed, size=min_distance * 2 + 1)
-    markers = smoothed == local_min
+    markers = np.abs(smoothed - local_min) < 1e-10
     if mask is not None:
         markers &= mask
     labeled_markers, _ = ndimage.label(markers)
@@ -190,7 +189,6 @@ def detect_watershed_tiled(
             for d in tile_dets:
                 d.cx += x0
                 d.cy += y0
-                d.boundary = [(bx + x0, by + y0) for bx, by in d.boundary]
 
             all_dets.extend(tile_dets)
 

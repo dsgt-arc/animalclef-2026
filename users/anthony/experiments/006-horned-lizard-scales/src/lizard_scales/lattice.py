@@ -43,22 +43,23 @@ def build_lattice(
             i, j = int(simplex[a]), int(simplex[b])
             raw_edges.add((min(i, j), max(i, j)))
 
-    # Compute edge lengths for auto threshold
-    if max_edge_length is None:
-        lengths = []
-        for i, j in raw_edges:
-            d = np.sqrt(
+    # Compute edge lengths once
+    edge_lengths = {}
+    for i, j in raw_edges:
+        edge_lengths[(i, j)] = float(
+            np.sqrt(
                 (points[i][0] - points[j][0]) ** 2 + (points[i][1] - points[j][1]) ** 2
             )
-            lengths.append(d)
+        )
+
+    # Auto-threshold from median edge length
+    if max_edge_length is None:
+        lengths = list(edge_lengths.values())
         max_edge_length = 3.0 * float(np.median(lengths)) if lengths else 1e9
 
-    # Filter edges
+    # Filter edges by length and area ratio
     edges = []
-    for i, j in raw_edges:
-        dist = np.sqrt(
-            (points[i][0] - points[j][0]) ** 2 + (points[i][1] - points[j][1]) ** 2
-        )
+    for (i, j), dist in edge_lengths.items():
         if dist > max_edge_length:
             continue
 
