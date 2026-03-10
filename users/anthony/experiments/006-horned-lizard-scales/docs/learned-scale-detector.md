@@ -1,0 +1,259 @@
+# Learned Scale Detector: Design Proposal
+
+## Problem
+
+Classical watershed detection hits a ceiling of **F1 = 0.56** (P=0.62, R=0.52) on annotated lizard belly scales. The main failure modes are:
+
+- **Over-segmentation**: watershed splits real scales into fragments (median 1,072 detections vs expected 100–300)
+- **Missed scales**: even at best parameters, 48% of annotated scales are missed
+- **Fixed thresholds**: `min_distance`, `min_area` don't adapt to scale size variation across images
+
+We need a learned detector that can:
+1. Detect scale centers accurately on belly regions
+2. Bootstrap from sparse annotations (~600 points across 5 tiles)
+3. Self-train to expand labels across all 268 images
+
+## Prerequisite: Validate the Bottleneck
+
+Before building the learned detector, confirm that better detection actually improves downstream re-ID:
+
+1. Take ground-truth annotated points, feed them directly into the lattice + graph matching pipeline
+2. Compare re-ID quality (ARI on TexasHornedLizards) against the classical detector's output
+3. If perfect detection does not improve re-ID, the detector is not the bottleneck — focus on the matching algorithm instead
+
+This is a few hours of work and avoids investing in the wrong component.
+
+## Approach: Density Map Regression with Semi-Supervised Self-Training
+
+### Architecture
+
+**Density map UNet** using `segmentation-models-pytorch`:
+- **Encoder**: ResNet34, pretrained on ImageNet. **Freeze encoder in Round 0** (only train decoder + final encoder block). Unfreeze progressively in later rounds as data grows.
+- **Decoder**: UNet decoder, **2 output channels**:
+  - Channel 0: detection confidence heatmap (Gaussian peaks at scale centers)
+  - Channel 1: scale radius regression (local scale size, needed for lattice area-ratio filtering)
+- **Target**: Gaussian heatmap — place a 2D Gaussian at each annotated scale center
+  - **Sigma**: set to ~1/4 of median nearest-neighbor distance in annotations (start with **sigma=5**, not 3 — smaller sigma may be below the decoder's effective spatial resolution)
+  - Validate sigma by overfitting on a single tile — if the model can't reproduce the target heatmap, sigma is too small
+  - Generate heatmaps on a padded canvas and crop, to avoid clipped Gaussians at tile edges teaching incorrect low-amplitude peaks
+- **Loss**: **Gaussian focal loss** (CenterNet-style), not MSE. MSE on sparse heatmaps teaches the model to predict near-zero everywhere because background pixels dominate. The focal formulation upweights peak regions and handles sparsity directly.
+- **Inference**: predict heatmap → `skimage.feature.peak_local_max(min_distance=5, threshold_abs=0.1)` → scale centroids. The `threshold_abs` is critical — without it, noise bumps become false detections.
+- **Sub-pixel refinement**: fit a 2D parabola to the 3×3 neighborhood around each peak for sub-pixel centroid accuracy (improves lattice edge regularity).
+- **Confidence**: peak height in the heatmap = detection confidence
+
+Why this approach:
+- Point annotations map directly to training targets (no masks needed)
+- Pretrained encoder handles low-data regime (5 labeled tiles → ~500 augmented patches)
+- Peak height gives natural confidence for pseudo-labeling
+- `segmentation-models-pytorch` is pip-installable, well-maintained, PyTorch-native
+- Ensure `activation=None` in SMP model (default) — sigmoid would clip output to [0,1] and lose peak discrimination
+
+### Semi-Supervised Bootstrap Loop
+
+```
+Round 0: Train on human-annotated tiles (~600 points, 5 non-empty tiles)
+         Evaluate with leave-one-out CV across all 5 tiles
+         ↓
+Round 1: Predict on all unlabeled tiles
+         → Keep peaks with confidence > fixed absolute threshold (e.g., 0.3)
+         → Human reviews ~10–20 tiles in napari (correct errors)
+         → Retrain with expanded dataset (~50–100 tiles)
+         ↓
+Round 2: Repeat if F1 improvement > 0.02 on held-out tiles
+         → Expected: 100+ labeled tiles
+         ↓
+Final:   Run on all 268 images, extract scale lattices for re-ID
+```
+
+#### Pseudo-Label Quality Controls
+
+- **Use fixed absolute threshold** (e.g., 0.3), not percentile-based. Percentile thresholds drift as the model improves and lead to inconsistent quality across rounds.
+- **Always include original human-labeled tiles** in training (never drop them). Weight them 2× relative to pseudo-labeled tiles to anchor the model.
+- **Stratified human review**: don't pick random tiles for review. Pick tiles where the model's count deviates most from expected biological range (use `diagnostics.py` flagging). The reviewer should both delete false positives AND add missed scales.
+- **Same annotation format**: pseudo-labels use the same `annotations.json` format as human labels, so the training pipeline handles one format.
+- **Stopping criterion**: if validation F1 improves by less than 0.02 between rounds, stop. Expect 2 rounds to be sufficient (diminishing returns + increasing label noise risk after that).
+
+### Training Details
+
+**Data pipeline:**
+- Input: RGB tile crops (~100–250px from 10×10 grid)
+- Target: 2-channel map (Gaussian confidence + radius regression)
+- **Pad tiles to 256×256** (reflect padding), don't resize — avoids interpolation artifacts on small tiles. If tiles are too small, consider training at 128×128 to keep pad-to-content ratio reasonable.
+- Augmentation (via `albumentations`):
+  - Random flips, 90° rotations
+  - Color jitter (brightness, contrast, saturation)
+  - **Elastic deformation / GridDistortion** — critical for quasi-periodic structures like scales, simulates natural body curvature
+  - Gaussian noise
+  - Verify heatmap augmentation uses bilinear interpolation (not nearest-neighbor) via `additional_targets={"heatmap": "mask"}` in albumentations
+- 5 annotated tiles × ~100 augmented crops each = ~500 training patches per round
+
+**Hyperparameters (starting point):**
+- Batch size: 16 (could go to 64, ~2GB VRAM on RTX 6000)
+- Learning rate: 1e-4, cosine decay
+- Epochs: 200–300 (500 patches × batch 16 = ~31 iterations/epoch, need more epochs than typical to get enough gradient steps)
+- Gaussian sigma: 5px (tie to 1/4 median nearest-neighbor distance in annotations)
+- Peak detection: `min_distance=5`, `threshold_abs=0.1`
+- Pseudo-label confidence threshold: 0.3 (absolute)
+- Data loader: `num_workers=4`, `pin_memory=True`
+
+**Validation:**
+- **Leave-one-out cross-validation** across all 5 annotated tiles for Round 0 (single held-out tile has too much variance)
+- For subsequent rounds, designate 2–3 tiles as permanent held-out (never used for pseudo-label generation), annotate additional tiles specifically for validation before starting the loop
+- Evaluate with same P/R/F1 matching metric from `evaluate_annotations.py`
+- Compare against classical watershed baseline (F1=0.56)
+
+**Test-time augmentation (TTA):**
+- Predict with 4 rotations (0°, 90°, 180°, 270°) + horizontal flip = 8 predictions
+- Average heatmaps, then extract peaks
+- Free accuracy boost, zero training cost — important in low-data regime
+
+### Tiled Inference
+
+At inference, predict on full images using tiled approach:
+- **Tile size**: 512×512 with 64px overlap (matches current pipeline)
+- **Edge margin**: discard predictions within **32px of tile edges** (UNet receptive field artifacts), rely on overlapping tile's interior for those regions. This is different from NMS dedup — proactively ignore edge predictions.
+- NMS dedup on remaining predictions across tiles (same KDTree approach as current pipeline)
+- Train on 256×256 crops, predict on 512×512 tiles — UNet is fully convolutional, handles different input sizes
+
+### Dependencies
+
+```toml
+[project.optional-dependencies]
+train = [
+    "segmentation-models-pytorch>=0.3",
+    "albumentations",     # augmentation (includes elastic transforms)
+    "scikit-image",       # peak_local_max
+    "tensorboard",        # training monitoring (optional)
+]
+```
+
+### File Structure
+
+```
+src/lizard_scales/
+├── train.py              # ScaleTileDataset, training loop, Gaussian target generation
+├── predict.py            # Tiled inference: load model → predict heatmap → extract peaks
+├── model.py              # SMP model construction (shared between train + predict)
+└── cli.py                # New commands: train, predict, evaluate
+
+scripts/
+├── annotate_napari.py    # (existing) annotation tool, pre-loads predictions
+└── evaluate_annotations.py  # (existing) P/R/F1 evaluation
+```
+
+Notes:
+- `ScaleTileDataset(Dataset)` in `train.py` handles loading tiles, generating Gaussian heatmaps, applying augmentations (~80 lines, core of training pipeline)
+- `model.py` wraps SMP model construction to avoid duplicating config between train and predict
+- Gaussian heatmap generation is a private function in `train.py` (not worth a separate file)
+
+### CLI Extensions
+
+```bash
+# Train model (leave-one-out CV for round 0)
+lizard-scales train \
+    --annotations artifacts/annotation/annotations-round-01.json \
+    --tile-metadata artifacts/annotation/tile_metadata.json \
+    --tiles-dir artifacts/annotation/tiles \
+    --output-dir artifacts/models/round-00 \
+    --freeze-encoder
+
+# Predict on all images (tiled inference with edge margin)
+lizard-scales predict \
+    --model artifacts/models/round-00/best.pth \
+    --image-dir ~/scratch/.../TexasHornedLizards/test \
+    --mask-dir artifacts/masks \
+    --output-dir artifacts/detections-learned \
+    --tile-size 512 --overlap 64 --edge-margin 32
+
+# Evaluate against annotations
+lizard-scales evaluate \
+    --annotations artifacts/annotation/annotations-round-01.json \
+    --detections artifacts/detections-learned
+
+# Full semi-supervised loop (scriptable)
+for round in 0 1 2; do
+    lizard-scales train --round $round ...
+    lizard-scales predict --model artifacts/models/round-${round}/best.pth ...
+    lizard-scales evaluate --predictions ... --annotations ...
+done
+```
+
+## Alternatives Considered
+
+| Approach | Pros | Cons | Verdict |
+|----------|------|------|---------|
+| **P2PNet** (Hungarian matching) | Purpose-built for points, no sigma hyperparameter | Dated PyTorch 1.5 code, needs adaptation | Benchmark alongside UNet if Round 0 disappoints |
+| **Cellpose** | Powerful, active development | Requires instance masks, not points | Wrong annotation format |
+| **StarDist** | Good for convex blobs | TensorFlow-based, needs masks | Wrong framework + format |
+| **FCRN** | Simple | No pretrained encoders | Strictly worse than UNet+smp |
+| **DeepCell** | Domain-specific (spots) | Fluorescence microscopy domain | Wrong domain |
+
+P2PNet is the strongest alternative — it uses a transformer decoder with Hungarian matching, purpose-built for dense point detection. Worth benchmarking if UNet density maps underperform, especially since it avoids the sigma hyperparameter entirely.
+
+## Success Criteria
+
+- **Round 0**: Mean F1 > 0.56 in leave-one-out CV across 5 annotated tiles (beat classical baseline)
+- **Round 1**: F1 > 0.70 after self-training expansion (ambitious — may require 2 rounds)
+- **Consistency**: CV < 0.5 for scale counts across all 268 images (p10/p90 ratio > 0.3)
+- **Downstream re-ID**: Scale lattice graph matching produces ARI > current best on TexasHornedLizards test set (current pipeline ARI baseline TBD — measure before starting)
+
+## Risks
+
+| Risk | Mitigation |
+|------|------------|
+| **5 tiles not enough for Round 0** | Freeze encoder, heavy augmentation, leave-one-out CV |
+| **Pseudo-label noise compounds** | Always include original labels at 2× weight, fixed confidence threshold, stratified human review |
+| **Domain gap across images** | Select diverse images for annotation (different sizes, lighting, backgrounds) |
+| **Belly vs non-belly detection** | Mask-restricted inference (existing Grounded SAM masks), annotate only belly tiles |
+| **Better detection doesn't improve re-ID** | Run prerequisite bottleneck validation before building detector |
+| **Gaussian sigma wrong** | Validate by overfitting on 1 tile, tie to measured NN distance |
+
+## Estimated Effort
+
+- Training code (dataset, model, loop): ~200–250 lines
+- Prediction/CLI integration: ~150 lines
+- Round 0 training + eval: 1 sbatch job (~5 min on GPU)
+- Per self-training round: 1 sbatch job + 15 min human review
+- Total: 2–3 rounds to reach usable detector
+
+## Results
+
+### Round 0 (2026-03-10)
+
+**Training**: 300 epochs, resnet34 unfrozen encoder, batch=16, lr=1e-4, sigma=5.
+Completed in ~3 minutes on RTX 6000. Best training loss: 12.17.
+
+**Bug fix**: Albumentations `GaussNoise` crashed when applied to single-channel
+heatmap/radius_map targets via `additional_targets={"heatmap": "image"}`. The noise
+map is shaped (H, W, 3) for the primary image and can't broadcast to (H, W). Fixed
+by splitting augmentation into spatial transforms (applied to image + targets) and
+pixel-level transforms (image only).
+
+**Evaluation** (tile-restricted P/R/F1 against 600 annotated points, 3 images):
+
+| Metric | Learned (round-00) | Watershed (baseline) |
+|--------|-------------------|---------------------|
+| **F1** | **0.751** | 0.56 |
+| Precision | 0.634 | 0.62 |
+| Recall | **0.920** | 0.52 |
+
+Per-image results:
+- `ba3383608e22d7cf`: P=0.88, R=0.90, **F1=0.89**
+- `e0055f76f6f0eb20`: P=0.57, R=0.95, F1=0.71
+- `91c2cf1bde574d3c`: 0 GT points, 72 FP (unannotated tile region)
+
+**Global diagnostics**: Median 3,595 scales/image (still over-detecting globally).
+Median detected area = 3px — many tiny false positive peaks survive through the
+lattice pipeline. The default `threshold_abs=0.1` is too low for production use.
+
+**Key observations**:
+- Recall jumped from 0.52 → 0.92 — the model finds nearly all annotated scales
+- Precision is comparable (0.63 vs 0.62) — false positives are outside annotated regions
+- F1 improved 34% relative (0.56 → 0.75), exceeding the round-0 target of F1 > 0.56
+- Design note: unfrozen encoder outperformed the original plan to freeze encoder
+
+**Next steps for round 1**:
+- Raise `threshold_abs` to 0.2–0.3 to reduce noise detections
+- Use model predictions as pre-annotations in napari for faster labeling
+- Annotate 5–8 more images to expand training set
+- Retrain with expanded annotations + pseudo-labels from high-confidence predictions

@@ -145,13 +145,15 @@ class ScaleTileDataset(Dataset):
         image_dir: Path,
         sigma: float = 5.0,
         target_size: int = 256,
-        transform=None,
+        spatial_transform=None,
+        pixel_transform=None,
         exclude_tiles: list[str] | None = None,
     ):
         self.image_dir = Path(image_dir)
         self.sigma = sigma
         self.target_size = target_size
-        self.transform = transform
+        self.spatial_transform = spatial_transform
+        self.pixel_transform = pixel_transform
 
         with open(annotations_path) as f:
             all_annotations = json.load(f)
@@ -206,9 +208,9 @@ class ScaleTileDataset(Dataset):
         heatmap = _render_gaussian_heatmap(points, h, w, self.sigma)
         radius_map = _render_radius_map(points, radii, h, w, self.sigma)
 
-        # Apply augmentations (albumentations)
-        if self.transform is not None:
-            transformed = self.transform(
+        # Apply augmentations (albumentations) — spatial first, then pixel
+        if self.spatial_transform is not None:
+            transformed = self.spatial_transform(
                 image=crop,
                 heatmap=heatmap,
                 radius_map=radius_map,
@@ -216,6 +218,9 @@ class ScaleTileDataset(Dataset):
             crop = transformed["image"]
             heatmap = transformed["heatmap"]
             radius_map = transformed["radius_map"]
+        if self.pixel_transform is not None:
+            transformed = self.pixel_transform(image=crop)
+            crop = transformed["image"]
 
         # Reflect-pad to target_size
         pad_h = max(0, self.target_size - crop.shape[0])
@@ -279,27 +284,35 @@ def gaussian_focal_loss(
 def _get_augmentation_transform():
     """Build albumentations augmentation pipeline.
 
-    Spatial transforms are applied to image and targets via additional_targets.
-    Pixel-level transforms (ColorJitter, GaussNoise) only affect the primary
-    image — albumentations skips them for additional targets automatically.
-    We use "image" target type (not "mask") so spatial interpolation stays bilinear.
+    Two-stage composition: spatial transforms applied to image + targets (using
+    "image" type for bilinear interpolation on float heatmaps), then pixel-level
+    transforms applied only to the primary image. This avoids shape mismatches
+    when pixel transforms (GaussNoise, ColorJitter) try to broadcast 3-channel
+    noise onto single-channel targets.
     """
     import albumentations as A
 
-    return A.Compose(
+    spatial = A.Compose(
         [
             A.HorizontalFlip(p=0.5),
             A.VerticalFlip(p=0.5),
             A.RandomRotate90(p=0.5),
             A.ElasticTransform(alpha=50, sigma=10, p=0.3),
             A.GridDistortion(num_steps=5, distort_limit=0.2, p=0.3),
+        ],
+        additional_targets={"heatmap": "image", "radius_map": "image"},
+    )
+
+    pixel = A.Compose(
+        [
             A.ColorJitter(
                 brightness=0.2, contrast=0.2, saturation=0.2, hue=0.05, p=0.5
             ),
             A.GaussNoise(p=0.3),
         ],
-        additional_targets={"heatmap": "image", "radius_map": "image"},
     )
+
+    return spatial, pixel
 
 
 def train_model(
@@ -347,13 +360,14 @@ def train_model(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Dataset
-    transform = _get_augmentation_transform()
+    spatial_transform, pixel_transform = _get_augmentation_transform()
     dataset = ScaleTileDataset(
         annotations_path=annotations_path,
         tile_metadata_path=tile_metadata_path,
         image_dir=image_dir,
         sigma=sigma,
-        transform=transform,
+        spatial_transform=spatial_transform,
+        pixel_transform=pixel_transform,
         exclude_tiles=exclude_tiles,
     )
 
