@@ -252,8 +252,42 @@ lattice pipeline. The default `threshold_abs=0.1` is too low for production use.
 - F1 improved 34% relative (0.56 → 0.75), exceeding the round-0 target of F1 > 0.56
 - Design note: unfrozen encoder outperformed the original plan to freeze encoder
 
-**Next steps for round 1**:
-- Raise `threshold_abs` to 0.2–0.3 to reduce noise detections
+### Negative tile experiment (2026-03-10)
+
+Annotations include 21 tiles with 0 points (head, legs, background, etc.) but
+the training code was filtering them out. Hypothesis: including them as negative
+examples would teach the model to suppress non-belly regions.
+
+**Result**: Worse. F1 dropped 0.751 → 0.559 (precision collapsed 0.634 → 0.400).
+The 21 negative tiles overwhelmed the 5 positive tiles (4:1 ratio), and the
+training loss became unstable — exploding from 35 to 3550 by epoch 300 (though
+early stopping saved the best at 31.6). The heatmap peaks became less distinct
+(max ~0.43 vs ~0.58 for original). Reverted the change.
+
+**Lesson**: With such a small positive set, naively adding negatives hurts more
+than it helps. Would need balancing (e.g., sample equal pos/neg per batch) or
+weighting positive tiles higher.
+
+### Threshold sweep (2026-03-10)
+
+Swept `threshold_abs` on original round-00 model (no TTA, CPU inference):
+
+| threshold | P     | R     | F1    | TP  | FP  | FN  | med_det |
+|-----------|-------|-------|-------|-----|-----|-----|---------|
+| 0.05–0.25 | 0.553 | 0.912 | 0.688 | 547 | 442 | 53  | 4,755   |
+| 0.30      | 0.607 | 0.910 | 0.728 | 546 | 354 | 54  | 4,620   |
+| 0.35      | 0.709 | 0.893 | 0.791 | 536 | 220 | 64  | 3,886   |
+| **0.40**  | **0.811** | **0.837** | **0.824** | 502 | 117 | 98 | 2,851 |
+| 0.50      | 0.893 | 0.545 | 0.677 | 327 | 39  | 273 | 1,372   |
+
+**Best threshold: 0.40** — F1=0.824, up from 0.751 at threshold=0.1 with TTA.
+Note: these are without TTA; with TTA the F1 at 0.40 should be even better.
+Thresholds 0.05–0.25 give identical results because heatmap values are quantized
+above ~0.28 — nothing falls between 0 and 0.28.
+
+### Round 1 plan
+
+- Use `threshold_abs=0.40` for prediction going forward
 - Use model predictions as pre-annotations in napari for faster labeling
-- Annotate 5–8 more images to expand training set
-- Retrain with expanded annotations + pseudo-labels from high-confidence predictions
+- Annotate 5–8 more images (focus on new lizards for diversity)
+- Retrain with expanded annotations
