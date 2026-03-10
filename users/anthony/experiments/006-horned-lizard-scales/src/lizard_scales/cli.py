@@ -399,5 +399,281 @@ def run(
     typer.echo(f"\nDone! All artifacts in {artifacts_dir.resolve()}")
 
 
+@app.command("train")
+def train(
+    annotations: Path = typer.Option(
+        Path("artifacts/annotation/annotations-round-01.json"),
+        help="Path to annotations JSON",
+    ),
+    tile_metadata: Path = typer.Option(
+        Path("artifacts/annotation/tile_metadata.json"),
+        help="Path to tile metadata JSON",
+    ),
+    image_dir: Path = typer.Option(
+        DEFAULT_IMAGE_DIR, help="Directory containing lizard images"
+    ),
+    output_dir: Path = typer.Option(
+        Path("artifacts/models/round-00"), help="Output directory for checkpoints"
+    ),
+    encoder_name: str = typer.Option("resnet34", help="Backbone encoder name"),
+    freeze_encoder: bool = typer.Option(False, help="Freeze encoder except layer4"),
+    epochs: int = typer.Option(300, help="Number of training epochs"),
+    batch_size: int = typer.Option(16, help="Batch size"),
+    lr: float = typer.Option(1e-4, help="Learning rate"),
+    sigma: float = typer.Option(5.0, help="Gaussian sigma for heatmap"),
+    loo: bool = typer.Option(
+        False, "--loo", help="Run leave-one-out CV instead of full training"
+    ),
+    device: str = typer.Option("auto", help="Device: auto, cuda, or cpu"),
+):
+    """Train the learned scale detector (UNet density map)."""
+    from .train import run_leave_one_out, train_model
+
+    image_dir = image_dir.expanduser()
+
+    kwargs = dict(
+        encoder_name=encoder_name,
+        freeze_encoder=freeze_encoder,
+        epochs=epochs,
+        batch_size=batch_size,
+        lr=lr,
+        sigma=sigma,
+        device=device,
+    )
+
+    if loo:
+        typer.echo("Running leave-one-out cross-validation")
+        results = run_leave_one_out(
+            annotations_path=annotations,
+            tile_metadata_path=tile_metadata,
+            image_dir=image_dir,
+            output_dir=output_dir,
+            **kwargs,
+        )
+        typer.echo(f"LOO CV complete: {results['n_folds']} folds")
+    else:
+        typer.echo(f"Training model: encoder={encoder_name}, epochs={epochs}")
+        best = train_model(
+            annotations_path=annotations,
+            tile_metadata_path=tile_metadata,
+            image_dir=image_dir,
+            output_dir=output_dir,
+            **kwargs,
+        )
+        typer.echo(f"Best checkpoint saved to {best}")
+
+
+@app.command("predict")
+def predict(
+    model_path: Path = typer.Option(
+        ..., "--model", help="Path to trained model checkpoint (.pth)"
+    ),
+    image_dir: Path = typer.Option(
+        DEFAULT_IMAGE_DIR, help="Directory containing lizard images"
+    ),
+    mask_dir: Path | None = typer.Option(None, help="Directory containing mask PNGs"),
+    output_dir: Path = typer.Option(
+        Path("artifacts/detections-learned"),
+        help="Output directory for detection JSONs",
+    ),
+    tile_size: int = typer.Option(512, help="Tile size for inference"),
+    tile_overlap: int = typer.Option(64, help="Overlap between tiles"),
+    edge_margin: int = typer.Option(32, help="Discard peaks near tile edges"),
+    min_distance: int = typer.Option(5, help="Min distance between peaks"),
+    threshold: float = typer.Option(0.1, help="Confidence threshold"),
+    area_ratio_max: float = typer.Option(2.0, help="Max area ratio for lattice edges"),
+    no_tta: bool = typer.Option(False, help="Disable test-time augmentation"),
+    device: str = typer.Option("auto", help="Device: auto, cuda, or cpu"),
+    max_images: int | None = typer.Option(None, help="Limit images for smoke test"),
+    config_path: Path | None = typer.Option(
+        None, "--config", help="Model config JSON (auto-detected)"
+    ),
+):
+    """Run learned scale detector on images, with lattice post-processing."""
+    import json as json_mod
+
+    import torch
+
+    from .model import build_model
+    from .predict import predict_tiled
+
+    image_dir = image_dir.expanduser()
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+
+    # Load model config
+    if config_path is None:
+        config_path = model_path.parent / "config.json"
+    if config_path.exists():
+        with open(config_path) as f:
+            config = json_mod.load(f)
+        encoder_name = config.get("encoder_name", "resnet34")
+    else:
+        encoder_name = "resnet34"
+
+    model = build_model(encoder_name=encoder_name)
+    model.load_state_dict(
+        torch.load(model_path, map_location=device, weights_only=True)
+    )
+    model = model.to(device)
+    model.eval()
+
+    image_paths = sorted(image_dir.glob("*.jpg"))
+    if max_images is not None:
+        image_paths = image_paths[:max_images]
+
+    typer.echo(
+        f"Predicting on {len(image_paths)} images (device={device}, TTA={'off' if no_tta else 'on'})"
+    )
+
+    for img_path in tqdm(image_paths, desc="Predicting"):
+        image_id = img_path.stem
+        image = np.array(Image.open(img_path).convert("RGB"))
+        mask = _load_mask(mask_dir, image_id, image.shape[:2])
+
+        raw_dets = predict_tiled(
+            model,
+            image,
+            mask=mask,
+            tile_size=tile_size,
+            overlap=tile_overlap,
+            edge_margin=edge_margin,
+            min_distance=min_distance,
+            threshold_abs=threshold,
+            device=device,
+            use_tta=not no_tta,
+        )
+
+        # Post-process through lattice pipeline (same as watershed path)
+        filtered = median_filter_detections(raw_dets)
+        edges = build_lattice(filtered, area_ratio_max=area_ratio_max)
+        lattice_dets, lattice_edges = extract_largest_component(filtered, edges)
+        classify_dark_light(image, lattice_dets)
+
+        data = lattice_to_json(image_id, lattice_dets, lattice_edges, image.shape[:2])
+        save_lattice(output_dir / f"{image_id}.json", data)
+
+    typer.echo(f"Saved {len(image_paths)} detection files to {output_dir}")
+
+    # Auto-run diagnostics
+    summary = summarize_detections(output_dir)
+    typer.echo(format_summary(summary))
+
+
+@app.command("evaluate")
+def evaluate(
+    annotations: Path = typer.Option(..., help="Path to annotations JSON"),
+    detections: Path = typer.Option(
+        Path("artifacts/detections-learned"), help="Detection directory"
+    ),
+    tile_metadata: Path = typer.Option(
+        Path("artifacts/annotation/tile_metadata.json"),
+        help="Tile metadata JSON",
+    ),
+    match_radius: float = typer.Option(20.0, help="Match radius in pixels"),
+):
+    """Evaluate detections against ground truth annotations."""
+    import json as json_mod
+
+    from scipy.spatial import cKDTree
+
+    with open(annotations) as f:
+        ann = json_mod.load(f)
+
+    tile_meta = None
+    if tile_metadata.exists():
+        with open(tile_metadata) as f:
+            tile_meta = json_mod.load(f)
+
+    image_ids = sorted(set(t["image_id"] for t in ann.values()))
+    typer.echo(f"Evaluating {len(image_ids)} images (match_radius={match_radius}px)")
+
+    total_tp, total_fp, total_fn = 0, 0, 0
+
+    for image_id in image_ids:
+        det_path = detections / f"{image_id}.json"
+        if not det_path.exists():
+            typer.echo(f"  {image_id}: no detection file")
+            continue
+
+        # Collect GT points
+        gt_points = []
+        for tile_data in ann.values():
+            if tile_data["image_id"] == image_id:
+                gt_points.extend(tile_data["points_image"])
+        gt_points = np.array(gt_points) if gt_points else np.empty((0, 2))
+
+        # Load detections
+        with open(det_path) as f:
+            det_data = json_mod.load(f)
+        all_det = (
+            np.array([[s["cx"], s["cy"]] for s in det_data["scales"]])
+            if det_data["scales"]
+            else np.empty((0, 2))
+        )
+
+        # Filter to annotated tile regions
+        if tile_meta and len(all_det) > 0:
+            annotated_tiles = {
+                (d["row"], d["col"]) for d in ann.values() if d["image_id"] == image_id
+            }
+            keep = []
+            for i, (x, y) in enumerate(all_det):
+                for t in tile_meta["tiles"]:
+                    if (
+                        t["image_id"] == image_id
+                        and (t["row"], t["col"]) in annotated_tiles
+                        and t["x0"] <= x <= t["x1"]
+                        and t["y0"] <= y <= t["y1"]
+                    ):
+                        keep.append(i)
+                        break
+            det_points = all_det[keep] if keep else np.empty((0, 2))
+        else:
+            det_points = all_det if len(all_det) > 0 else np.empty((0, 2))
+
+        # Match detections to GT
+        if len(gt_points) == 0 and len(det_points) == 0:
+            tp, fp, fn = 0, 0, 0
+        elif len(gt_points) == 0:
+            tp, fp, fn = 0, len(det_points), 0
+        elif len(det_points) == 0:
+            tp, fp, fn = 0, 0, len(gt_points)
+        else:
+            gt_tree = cKDTree(gt_points)
+            dists, indices = gt_tree.query(det_points)
+            order = np.argsort(dists)
+            matched_gt = set()
+            tp = 0
+            for det_idx in order:
+                gt_idx = indices[det_idx]
+                if dists[det_idx] <= match_radius and gt_idx not in matched_gt:
+                    matched_gt.add(gt_idx)
+                    tp += 1
+            fp = len(det_points) - tp
+            fn = len(gt_points) - tp
+
+        total_tp += tp
+        total_fp += fp
+        total_fn += fn
+
+        p = tp / (tp + fp) if (tp + fp) > 0 else 0
+        r = tp / (tp + fn) if (tp + fn) > 0 else 0
+        f1 = 2 * p * r / (p + r) if (p + r) > 0 else 0
+        typer.echo(
+            f"  {image_id}: P={p:.2f} R={r:.2f} F1={f1:.2f} "
+            f"(GT={len(gt_points)}, Det={len(det_points)}, TP={tp}, FP={fp}, FN={fn})"
+        )
+
+    # Aggregate
+    p = total_tp / (total_tp + total_fp) if (total_tp + total_fp) > 0 else 0
+    r = total_tp / (total_tp + total_fn) if (total_tp + total_fn) > 0 else 0
+    f1 = 2 * p * r / (p + r) if (p + r) > 0 else 0
+    typer.echo(f"\nAggregate: P={p:.3f} R={r:.3f} F1={f1:.3f}")
+    typer.echo(f"  TP={total_tp}, FP={total_fp}, FN={total_fn}")
+
+
 def main():
     app()
