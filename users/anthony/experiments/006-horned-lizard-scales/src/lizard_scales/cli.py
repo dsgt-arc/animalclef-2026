@@ -19,6 +19,7 @@ from .lattice import (
     median_filter_detections,
     save_lattice,
 )
+from .diagnostics import format_summary, summarize_detections
 from .visualize import draw_lattice_debug, draw_lattice_overlay, draw_scale_overlay
 
 app = typer.Typer(help="Horned lizard scale detection for AnimalCLEF 2026")
@@ -191,6 +192,25 @@ def detect(
         save_lattice(output_dir / f"{image_id}.json", data)
 
     typer.echo(f"Saved {len(image_paths)} detection files to {output_dir}")
+
+    # Auto-run diagnostics
+    summary = summarize_detections(output_dir)
+    typer.echo(format_summary(summary))
+
+
+@app.command("diagnose")
+def diagnose(
+    detection_dir: Path = typer.Option(
+        Path("artifacts/detections"), help="Directory containing detection JSONs"
+    ),
+    expected_min: int = typer.Option(50, help="Minimum expected scale count"),
+    expected_max: int = typer.Option(400, help="Maximum expected scale count"),
+):
+    """Print diagnostic summary of scale detection results."""
+    summary = summarize_detections(
+        detection_dir, expected_min=expected_min, expected_max=expected_max
+    )
+    typer.echo(format_summary(summary))
 
 
 @app.command("visualize")
