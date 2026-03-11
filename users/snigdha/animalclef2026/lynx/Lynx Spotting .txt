@@ -1,0 +1,360 @@
+﻿AnimalCLEF 2026 – Lynx Re-Identification
+Bounding Box Heuristics Experiment Plan (Agent Execution Document)
+Objective
+The goal of these experiments is to determine whether improved localization of lynx coat patterns improves re-identification performance. Lynx identity signals primarily come from distinct spot patterns on the flank (torso area). Standard bounding boxes often include background, head, legs, and tail, which may introduce noise.
+This document defines a sequence of experiments an AI agent should execute to evaluate bounding box heuristics and pattern-focused cropping strategies.
+All experiments should use the same dataset split and evaluation protocol to ensure fair comparison.
+________________
+
+
+Global Requirements
+Dataset
+* AnimalCLEF 2026 Lynx dataset
+* Use the provided bounding boxes for each animal instance.
+Evaluation Metrics
+For every experiment compute:
+* Top-1 accuracy
+* Top-5 accuracy
+* Mean Average Precision (mAP)
+* Runtime per image
+Base Feature Model
+Use the same global embedding model for the first set of experiments.
+Recommended model:
+* MegaDescriptor (preferred)
+or
+* DINOv2 embedding
+This keeps comparisons focused on the effect of cropping heuristics.
+________________
+
+
+Experiment 1 — Baseline (Full Bounding Box)
+Purpose
+Establish baseline performance using the provided bounding boxes without modification.
+Procedure
+   1. Load image.
+   2. Extract the full bounding box around the lynx.
+   3. Crop the image using this bounding box.
+   4. Resize to model input resolution.
+   5. Generate a global embedding.
+   6. Perform similarity matching across the dataset.
+Pipeline
+image
+ → bounding box crop
+ → resize
+ → embedding model
+ → similarity search
+
+
+Output
+Record:
+   * Top-1 accuracy
+   * Top-5 accuracy
+   * mAP
+   * runtime
+This result becomes the baseline reference.
+________________
+
+
+Experiment 2 — Torso Crop Heuristic
+Purpose
+Remove irrelevant regions such as head, tail, legs, and background to emphasize coat patterns on the torso.
+Procedure
+From the bounding box:
+new_width  = bbox_width  * 0.60
+new_height = bbox_height * 0.60
+
+
+Create a center crop using the bounding box center.
+Steps:
+   1. Detect bounding box center.
+   2. Shrink width and height by 60%.
+   3. Crop centered torso region.
+   4. Resize and extract embedding.
+Pipeline
+image
+ → bounding box
+ → torso crop (center 60%)
+ → embedding
+ → similarity search
+
+
+Hypothesis
+Reducing background and non-pattern areas will improve identity signal.
+________________
+
+
+Experiment 3 — Flank Crop (Left / Right)
+Purpose
+Test whether half-body flank regions contain stronger identity signals.
+Procedure
+Split bounding box vertically:
+left_crop  = left 50% of bounding box
+right_crop = right 50% of bounding box
+
+
+Run three evaluations:
+   1. Left flank only
+   2. Right flank only
+   3. Average of both flank embeddings
+Pipeline
+image
+ → bounding box
+ → flank crop
+ → embedding
+ → similarity search
+
+
+Hypothesis
+One flank may contain more identifiable spot patterns.
+________________
+
+
+Experiment 4 — Multi-Crop Ensemble
+Purpose
+Combine multiple crops to increase available pattern information.
+Crops Generated
+   1. Full bounding box
+   2. Torso crop
+   3. Left flank
+   4. Right flank
+Procedure
+For each crop:
+   1. Generate embedding.
+   2. Compute similarity score.
+Combine results:
+final_similarity =
+average(sim_full, sim_torso, sim_left, sim_right)
+
+
+Pipeline
+image
+ → generate multiple crops
+ → embeddings per crop
+ → score fusion
+ → similarity search
+
+
+Hypothesis
+Multiple crops capture complementary identity information.
+________________
+
+
+Experiment 5 — Segmentation-Based Crop
+Purpose
+Remove background using segmentation before computing embeddings.
+Procedure
+   1. Run instance segmentation (recommended: SAM or Mask R-CNN).
+   2. Extract lynx mask.
+   3. Compute tight bounding box around mask.
+   4. Apply mask to remove background pixels.
+   5. Crop masked region.
+   6. Extract embedding.
+Pipeline
+image
+ → segmentation model
+ → body mask
+ → masked crop
+ → embedding
+ → similarity search
+
+
+Hypothesis
+Background removal improves feature extraction quality.
+________________
+
+
+Experiment 6 — Local Pattern Matching
+Purpose
+Evaluate algorithms designed to match local pattern structures rather than global appearance.
+Algorithms
+Use a modern keypoint matcher such as:
+   * LightGlue
+or
+   * LoFTR
+Procedure
+      1. Apply flank crop.
+      2. Extract keypoints and descriptors.
+      3. Match local features between images.
+      4. Compute match score.
+Pipeline
+image
+ → flank crop
+ → keypoint detection
+ → local matching
+ → similarity score
+
+
+Hypothesis
+Local matching captures spot pattern geometry better than global embeddings.
+________________
+
+
+Experiment 7 — Global + Local Fusion (WildFusion Style)
+Purpose
+Combine strengths of both approaches.
+Procedure
+For each image:
+Branch 1: Global
+flank crop → MegaDescriptor embedding
+
+
+Branch 2: Local
+flank crop → LightGlue matching
+
+
+Combine scores:
+final_score = weighted(global_score, local_score)
+
+
+Recommended weights:
+global_weight = 0.6
+local_weight  = 0.4
+
+
+Pipeline
+image
+ → flank crop
+     ├─ global embedding
+     └─ local feature matching
+ → score fusion
+ → similarity search
+
+
+Hypothesis
+Fusion improves identification when:
+      * animals are partially visible
+      * pose changes occur
+      * patterns are partially occluded.
+________________
+
+
+Experiment Execution Order
+The agent must run experiments sequentially:
+      1. Baseline bounding box
+      2. Torso crop heuristic
+      3. Flank crop
+      4. Multi-crop ensemble
+      5. Segmentation crop
+      6. Local feature matching
+      7. Global + local fusion
+Each experiment should use the same dataset split.
+________________
+
+
+Results Reporting
+The agent must produce a results table:
+Experiment
+	Crop Type
+	Model
+	Top-1
+	Top-5
+	mAP
+	Runtime
+	Baseline
+	bbox
+	MegaDescriptor
+	
+
+	
+
+	
+
+	
+
+	Torso
+	center crop
+	MegaDescriptor
+	
+
+	
+
+	
+
+	
+
+	Flank
+	half bbox
+	MegaDescriptor
+	
+
+	
+
+	
+
+	
+
+	Multi-crop
+	ensemble
+	MegaDescriptor
+	
+
+	
+
+	
+
+	
+
+	Segmentation
+	mask crop
+	MegaDescriptor
+	
+
+	
+
+	
+
+	
+
+	Local matching
+	flank
+	LightGlue
+	
+
+	
+
+	
+
+	
+
+	Fusion
+	flank
+	WildFusion
+	
+
+	
+
+	
+
+	
+
+	The agent should also generate:
+      * ranking plots
+      * accuracy comparison charts
+      * summary of performance gains vs baseline.
+________________
+
+
+Expected Outcome
+The expected performance ordering is:
+flank crop ≥ torso crop ≥ full bounding box
+
+
+because lynx identity signals are concentrated in flank coat patterns.
+The best overall performance is expected from:
+global + local fusion
+
+
+after improved cropping.
+________________
+
+
+Final Deliverables
+The agent should output:
+      1. Experiment code for each method
+      2. Results tables
+      3. Performance plots
+      4. Summary report explaining which bounding box heuristic performs best
+________________
+
+
+End of agent prompt document.
