@@ -9,6 +9,18 @@ data:
   root_dir: "~/scratch/animalclef2026"
   # Leave empty to run all benchmark datasets.
   datasets: []
+  # Split options:
+  # - identity_group_kfold: 5-fold CV by identity (default)
+  # - single_holdout: legacy random holdout from labeled train rows
+  split_strategy: "identity_group_kfold"
+  cv_n_splits: 5
+  cv_fold_index: 0
+  cv_seed: null
+  # Nested tuning (inner split inside validation fold for threshold/model tuning).
+  nested_tuning: false
+  inner_cv_n_splits: 3
+  inner_cv_fold_index: 0
+  inner_cv_seed: null
   # Global fallback caps (used when dataset-specific overrides are missing).
   calib_max_per_id: 4
   calib_max_total: 180
@@ -37,13 +49,34 @@ preprocessing:
   default_mode: "none"
   dataset_modes:
     LynxID2025: "crop_black"
+  # Segmentation backend used by masked_rgb/mask_crop modes: yolo | sam3
+  seg_backend: "yolo"
+  # Optional global multi-view embedding modes. Empty -> use dataset default mode only.
+  # Example: ["none", "dataset_default", "masked_rgb"]
+  multiview_modes: []
+  # Pooling across multiple global-similarity views: average | max
+  multiview_pool: "average"
   black_threshold: 8
   black_padding: 0
+  # YOLO segmentation settings
+  seg_weights: null
+  seg_imgsz: 640
+  seg_conf: 0.25
+  seg_iou: 0.60
+  seg_device: ""
+  seg_background_value: 0
+  seg_crop_margin_frac: 0.08
+  seg_min_mask_area_ratio: 0.0005
+  # SAM3 uses a fixed profile from experiments/salamander-seg/01-masks.
 
 global:
   primary_model: "miewid-msv3"
   secondary_model: null  # "megadescriptor-l-384" for late fusion
   tta_hflip: false
+  tta_vflip: false
+  # stretch: direct HxW -> square resize, pad: keep aspect then letterbox-pad to square
+  resize_mode: "stretch"
+  resize_pad_fill: 0
   miew_model_tag: "conservationxlabs/miewid-msv3"
   miew_image_size: 440
   mega_model_name: "hf-hub:BVRA/MegaDescriptor-L-384"
@@ -57,6 +90,14 @@ retrieval:
   mutual_knn: true
 
 local:
+  # Embedding-only fast path when true (skip all local matching channels).
+  skip_matching: false
+  # Optional pair gating before local matching.
+  # Only pairs with global similarity in [low_threshold, high_threshold] are locally scored.
+  gating:
+    enabled: false
+    low_threshold: 0.15
+    high_threshold: 0.85
   wildlife_tools_channels: ["wt_superpoint_lg", "wt_aliked_lg", "wt_disk_lg"]
   kornia_channels: ["kornia_keynet_adalam", "kornia_disk_adalam"]
   enable_loftr: false
@@ -65,8 +106,38 @@ local:
   kornia_max_kp: 2048
   pair_batch_size: 256
   pair_num_workers: 4
-  use_ransac_collector: false
   count_thresholds: [0.3, 0.5, 0.7]
+  match_score_mode: "matches"
+  # Salamander-only spot matching/geometry extension.
+  # Disabled by default; enable for SalamanderID2025 runs.
+  salamander_spot:
+    enabled: false
+    datasets: ["SalamanderID2025"]
+    sam3_model_id: "facebook/sam3"
+    body_prompt: "salamander"
+    spot_prompt: "yellow spots"
+    body_instance_threshold: 0.5
+    body_mask_threshold: 0.5
+    spot_instance_threshold: 0.4
+    spot_mask_threshold: 0.4
+    body_open_kernel: 5
+    body_close_kernel: 7
+    body_blur_sigma: 3.0
+    spot_open_kernel: 3
+    spot_close_kernel: 5
+    spot_blur_sigma: 0.0
+    spot_min_area_ratio: 0.0002
+    spot_max_area_ratio: 0.05
+    spot_max_count: 80
+    geom_pair_dim: 128
+    geom_edge_dim: 96
+    cache_enabled: true
+    cache_subdir: "spot_cache"
+    local_mask_mode: "spot"
+    run_spot_geometry: true
+    geometry_channels: ["spot_constellation", "spot_delaunay"]
+    run_spot_masked_wildlife: true
+    run_spot_masked_kornia: true
 
 calibration:
   method: "isotonic"
@@ -76,6 +147,9 @@ calibration:
 
 fusion:
   method: "powell_linear"
+  # When calibration is disabled, normalize raw local channel scores before fusion.
+  # Options: none | minmax | rank
+  uncalibrated_local_normalization: "none"
   optimize_alpha: true
   alpha_initial: 0.5
   alpha_min: 0.05
@@ -85,7 +159,21 @@ fusion:
   num_restarts: 2
 
 clustering:
+  # Options: agglo, components, hdbscan, leiden
+  method: "agglo"
   agglo_threshold_grid: [0.10, 0.12, 0.14, 0.16, 0.18, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45]
+  # Used when method=components (falls back to agglo_threshold_grid if omitted).
+  components_threshold_grid: [0.10, 0.12, 0.14, 0.16, 0.18, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45]
+  hdbscan_min_cluster_size_grid: [3, 5, 8, 12, 16]
+  hdbscan_min_samples_grid: [null, 2, 4, 8]
+  hdbscan_cluster_selection_methods: ["eom", "leaf"]
+  hdbscan_allow_single_cluster: false
+  leiden_resolution_grid: [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+  leiden_objective_function: "modularity"
+  leiden_n_iterations: 2
+  leiden_beta: 0.01
+  leiden_use_connectivity_graph: true
+  leiden_min_edge_weight: 0.0
 
 runtime:
   device: "cuda"

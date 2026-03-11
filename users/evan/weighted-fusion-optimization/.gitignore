@@ -1,5 +1,30 @@
 # Local artifacts that should not be versioned
 zipped_file.zip
 reports/report.html
-experiments/**/submission.csv
 reports/assets/
+experiments/**/hf_token.env
+_legacy/
+
+# Generated experiment outputs
+artifacts/
+experiments/**/artifacts/
+runs/
+experiments/**/submission.csv
+experiments/**/experiment_registry.jsonl
+
+# Generated figures and QA image dumps
+experiments/**/visualizations/
+
+# Cluster logs
+slurm-*.out
+slurm-*.err
+experiments/**/slurm-*.out
+experiments/**/slurm-*.err
+
+# Local model weights and archives
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.zip

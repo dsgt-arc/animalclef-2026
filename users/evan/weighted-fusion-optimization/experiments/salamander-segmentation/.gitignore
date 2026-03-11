@@ -1,0 +1,7 @@
+artifacts/
+data/roboflow_export/
+data/yolo26_single_class/
+weights/*.pt
+weights/*.onnx
+__pycache__/
+
