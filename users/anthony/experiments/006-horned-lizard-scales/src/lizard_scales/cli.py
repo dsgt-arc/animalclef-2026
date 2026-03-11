@@ -421,6 +421,11 @@ def train(
     batch_size: int = typer.Option(16, help="Batch size"),
     lr: float = typer.Option(1e-4, help="Learning rate"),
     sigma: float = typer.Option(5.0, help="Gaussian sigma for heatmap"),
+    target_size: int = typer.Option(256, help="Pad/crop tiles to this size"),
+    target_width: int | None = typer.Option(
+        None,
+        help="Normalize images to this width before tiling (resolution normalization)",
+    ),
     loo: bool = typer.Option(
         False, "--loo", help="Run leave-one-out CV instead of full training"
     ),
@@ -438,6 +443,8 @@ def train(
         batch_size=batch_size,
         lr=lr,
         sigma=sigma,
+        target_size=target_size,
+        target_width=target_width,
         device=device,
     )
 
@@ -483,6 +490,9 @@ def predict(
     threshold: float = typer.Option(0.1, help="Confidence threshold"),
     area_ratio_max: float = typer.Option(2.0, help="Max area ratio for lattice edges"),
     no_tta: bool = typer.Option(False, help="Disable test-time augmentation"),
+    target_width: int | None = typer.Option(
+        None, help="Normalize images to this width (auto-loaded from config if not set)"
+    ),
     device: str = typer.Option("auto", help="Device: auto, cuda, or cpu"),
     max_images: int | None = typer.Option(None, help="Limit images for smoke test"),
     config_path: Path | None = typer.Option(
@@ -510,6 +520,9 @@ def predict(
         with open(config_path) as f:
             config = json_mod.load(f)
         encoder_name = config.get("encoder_name", "resnet34")
+        # Auto-load target_width from config if not explicitly set
+        if target_width is None:
+            target_width = config.get("target_width")
     else:
         encoder_name = "resnet34"
 
@@ -524,8 +537,9 @@ def predict(
     if max_images is not None:
         image_paths = image_paths[:max_images]
 
+    width_msg = f", target_width={target_width}" if target_width else ""
     typer.echo(
-        f"Predicting on {len(image_paths)} images (device={device}, TTA={'off' if no_tta else 'on'})"
+        f"Predicting on {len(image_paths)} images (device={device}, TTA={'off' if no_tta else 'on'}{width_msg})"
     )
 
     for img_path in tqdm(image_paths, desc="Predicting"):
@@ -544,6 +558,7 @@ def predict(
             threshold_abs=threshold,
             device=device,
             use_tta=not no_tta,
+            target_width=target_width,
         )
 
         # Post-process through lattice pipeline (same as watershed path)

@@ -285,9 +285,97 @@ Note: these are without TTA; with TTA the F1 at 0.40 should be even better.
 Thresholds 0.05–0.25 give identical results because heatmap values are quantized
 above ~0.28 — nothing falls between 0 and 0.28.
 
-### Round 1 plan
+### Round 1 training (2026-03-10)
 
-- Use `threshold_abs=0.40` for prediction going forward
-- Use model predictions as pre-annotations in napari for faster labeling
-- Annotate 5–8 more images (focus on new lizards for diversity)
-- Retrain with expanded annotations
+Annotated 5 more images (round-02 annotations), merged with original round-01
+annotations: **38 tiles (16 positive, 22 negative), 1,658 points across 8 images**.
+
+**Problem: tile padding collapse.** The new images are smaller (994–2142px) compared
+to round-00's images (2142–4032px). With a 10×10 grid, tiles range from 99–214px.
+At `target_size=256`, tiles are padded to 256×256 with up to 80% reflect padding.
+The model learned to output near-zero confidence on padded regions, which dominates.
+
+**Round-01 variants tested:**
+
+| Model | target_size | RandomScale | Best loss | Best F1 | Best threshold |
+|-------|-------------|-------------|-----------|---------|----------------|
+| round-01 (baseline) | 256 | No | 7.95 | 0.012 | 0.40 |
+| round-01-scale-aug | 128 | (-0.3, 0.3) | 2.05 | 0.652 | 0.15 |
+| round-01-scale-aug-256 | 256 | (-0.3, 0.3) | 5.41 | 0.628 | 0.05–0.15 |
+
+Threshold sweep for round-01-scale-aug-256 (8 images, no TTA):
+
+| threshold | P     | R     | F1    | TP   | FP  | FN   | med_det |
+|-----------|-------|-------|-------|------|-----|------|---------|
+| 0.05–0.15 | 0.582 | 0.682 | 0.628 | 1130 | 810 | 528  | 5,419   |
+| 0.20      | 0.588 | 0.534 | 0.560 | 886  | 620 | 772  | 4,509   |
+| 0.25      | 0.718 | 0.425 | 0.534 | 704  | 276 | 954  | 2,196   |
+| 0.30      | 0.897 | 0.278 | 0.424 | 461  | 53  | 1197 | 829     |
+| 0.40      | 1.000 | 0.060 | 0.113 | 99   | 0   | 1559 | 44      |
+
+**Key observations:**
+- Neither round-01 variant matches round-00's F1=0.824 (at threshold=0.40)
+- Round-00 model is well-calibrated on its 3 training images but doesn't generalize
+  to images with different resolutions/scale sizes
+- RandomScale augmentation helps (0.012 → 0.628/0.652) but doesn't fully bridge the gap
+- The scale-aug-128 model (F1=0.652) slightly outperforms scale-aug-256 (F1=0.628),
+  confirming that smaller target size better matches the small-tile regime
+- Precision is high at threshold≥0.30 but recall collapses — the model is under-confident
+  on new images, outputting heatmap values below 0.3
+
+**Root cause:** Multi-resolution generalization. The model sees scales at different
+pixel sizes across images (a scale might be 8px in a small image vs 20px in a large one).
+RandomScale partially addresses this but the variation is too large for the augmentation
+range.
+
+### Resolution normalization analysis (2026-03-11)
+
+The multi-resolution problem was analyzed quantitatively:
+
+**Image width distribution** (268 images, all ~0.75 aspect ratio portrait):
+- Smooth unimodal: median 1442px, P10–P90 = 861–2249px (2.6× range)
+- No discrete camera modes — continuous spread
+
+**Scale size vs image width**: Median nearest-neighbor distance between annotated
+scales is ~17px for 2000px-wide images, ~7px for 1000px-wide images. Scale pixel
+size is proportional to image width.
+
+**Normalization approaches considered:**
+- `sqrt(mask_area)`: Tested, but CV=0.74 and 12× range across all images — too noisy
+  because mask area depends on segmentation quality, not just resolution
+- **Image width**: Tight correlation with scale pixel size. Simple resize to common
+  width normalizes scale appearance. Chose **downscale to 1500px** (near median) to
+  minimize average distortion and avoid upscaling blur on tiny images.
+
+**Implementation**: `--target-width 1500` option in train and predict commands.
+Images are resized to target width (preserving aspect ratio) before tiling. At
+training time, tile bounds and annotation points are scaled accordingly. At
+inference time, detections are scaled back to original image coordinates.
+`target_width` is saved in `config.json` and auto-loaded by the predict command.
+
+### Round 2 training — resolution normalization (2026-03-11)
+
+Training with `--target-width 1500` + RandomScale augmentation on merged annotations
+(16 positive tiles, 8 images). 300 epochs, best loss 6.37, 14 min on RTX 6000.
+
+Threshold sweep (8 images, no TTA):
+
+| threshold | P     | R     | F1    | TP   | FP  | FN  | med_det |
+|-----------|-------|-------|-------|------|-----|-----|---------|
+| 0.05–0.15 | 0.650 | 0.793 | 0.714 | 1314 | 707 | 344 | 4,037   |
+| **0.20**  | **0.690** | **0.749** | **0.719** | 1242 | 557 | 416 | 3,244 |
+| 0.25      | 0.769 | 0.636 | 0.696 | 1055 | 317 | 603 | 2,300   |
+| 0.30      | 0.845 | 0.508 | 0.635 | 843  | 155 | 815 | 1,621   |
+
+**Comparison across all round-01/02 models** (evaluated on 8-image merged annotations):
+
+| Model | Best F1 | Key change |
+|-------|---------|------------|
+| round-01 (no aug) | 0.012 | Broken — tile padding collapse |
+| round-01-scale-aug-256 | 0.628 | + RandomScale |
+| round-01-scale-aug-128 | 0.652 | + smaller target_size |
+| **round-02-resnorm** | **0.719** | + target_width=1500 |
+
+Resolution normalization improves F1 by +14% over the best previous round-01 model.
+The recall improvement (0.682 → 0.749) confirms that consistent scale pixel size
+helps the model detect on small images it previously struggled with.

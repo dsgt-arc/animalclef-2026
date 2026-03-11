@@ -21,7 +21,9 @@ Controls:
     - Click to add a point (scale center)
     - Select point + Delete/Backspace to remove false positives
     - Press 'N' to save current tile and load the next one
-    - Press 'Q' to save and quit
+    - Press 'S' to skip current tile (not saved to annotations)
+    - Press 'Q' to save current tile and quit
+    - Press 'Shift+Q' to quit without saving current tile
     - Already-annotated tiles are skipped (delete annotations.json to restart)
 """
 
@@ -174,10 +176,29 @@ def run_annotation_session(
             return
         _load_tile(state["idx"])
 
+    @viewer.bind_key("s")
+    def skip_tile(viewer):
+        """Skip current tile without saving."""
+        tile = tiles[state["idx"]]
+        print(f"  Skipped {tile['tile_name']}")
+        state["idx"] += 1
+        if state["idx"] >= len(tiles):
+            print("\nAll tiles done!")
+            viewer.close()
+            return
+        _load_tile(state["idx"])
+
     @viewer.bind_key("q")
     def quit_session(viewer):
-        """Save current and quit."""
+        """Save current tile and quit."""
         _save_current()
+        viewer.close()
+
+    @viewer.bind_key("Shift-Q")
+    def quit_without_saving(viewer):
+        """Quit without saving the current tile."""
+        tile = tiles[state["idx"]]
+        print(f"  Quit without saving {tile['tile_name']}")
         viewer.close()
 
     napari.run()
@@ -261,7 +282,9 @@ def main():
         f"Total tiles: {total}, already annotated: {done}, "
         f"queued: {len(remaining)} (randomized)"
     )
-    print("Controls: click to add, select+delete to remove, 'N' = next, 'Q' = quit")
+    print(
+        "Controls: click=add, select+delete=remove, N=next, S=skip, Q=save+quit, Shift+Q=quit"
+    )
 
     if not remaining:
         print("All tiles annotated!")

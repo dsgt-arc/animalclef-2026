@@ -129,6 +129,7 @@ def predict_tiled(
     threshold_abs: float = 0.1,
     device: str = "cpu",
     use_tta: bool = True,
+    target_width: int | None = None,
 ) -> list[ScaleDetection]:
     """Run tiled inference on a full image.
 
@@ -143,10 +144,35 @@ def predict_tiled(
         threshold_abs: Minimum confidence threshold.
         device: Device string.
         use_tta: Whether to use test-time augmentation.
+        target_width: If set, resize image to this width before inference
+            and scale detections back to original coordinates.
 
     Returns:
         Deduplicated list of ScaleDetection in image coordinates.
     """
+    orig_h, orig_w = image.shape[:2]
+
+    # Resolution normalization
+    scale = 1.0
+    if target_width is not None and orig_w > 0:
+        scale = target_width / orig_w
+        if scale != 1.0:
+            from PIL import Image as PILImage
+
+            pil_img = PILImage.fromarray(image)
+            new_w = int(orig_w * scale)
+            new_h = int(orig_h * scale)
+            pil_img = pil_img.resize((new_w, new_h), PILImage.BILINEAR)
+            image = np.array(pil_img)
+            if mask is not None:
+                import cv2
+
+                mask = cv2.resize(
+                    mask.astype(np.uint8),
+                    (new_w, new_h),
+                    interpolation=cv2.INTER_NEAREST,
+                ).astype(bool)
+
     h, w = image.shape[:2]
     stride = tile_size - overlap
     all_dets: list[ScaleDetection] = []
@@ -210,4 +236,15 @@ def predict_tiled(
 
                 all_dets.append(d)
 
-    return _nms_dedup(all_dets)
+    dets = _nms_dedup(all_dets)
+
+    # Scale detections back to original image coordinates
+    if scale != 1.0:
+        inv_scale = 1.0 / scale
+        for d in dets:
+            d.cx *= inv_scale
+            d.cy *= inv_scale
+            d.radius *= inv_scale
+            d.area *= inv_scale**2
+
+    return dets

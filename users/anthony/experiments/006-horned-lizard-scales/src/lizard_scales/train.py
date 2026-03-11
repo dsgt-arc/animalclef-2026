@@ -145,6 +145,7 @@ class ScaleTileDataset(Dataset):
         image_dir: Path,
         sigma: float = 5.0,
         target_size: int = 256,
+        target_width: int | None = None,
         spatial_transform=None,
         pixel_transform=None,
         exclude_tiles: list[str] | None = None,
@@ -152,6 +153,7 @@ class ScaleTileDataset(Dataset):
         self.image_dir = Path(image_dir)
         self.sigma = sigma
         self.target_size = target_size
+        self.target_width = target_width
         self.spatial_transform = spatial_transform
         self.pixel_transform = pixel_transform
 
@@ -161,8 +163,15 @@ class ScaleTileDataset(Dataset):
         with open(tile_metadata_path) as f:
             tile_metadata = json.load(f)
 
-        # Build tile lookup
+        # Build tile lookup and image dimensions (from max tile bounds)
         tile_bounds = {t["tile_name"]: t for t in tile_metadata["tiles"]}
+        self._image_dims: dict[str, tuple[int, int]] = {}
+        for t in tile_metadata["tiles"]:
+            iid = t["image_id"]
+            if iid not in self._image_dims:
+                self._image_dims[iid] = (0, 0)
+            w, h = self._image_dims[iid]
+            self._image_dims[iid] = (max(w, t["x1"]), max(h, t["y1"]))
 
         # Filter to annotated tiles with points (exclude empty)
         exclude = set(exclude_tiles or [])
@@ -190,18 +199,43 @@ class ScaleTileDataset(Dataset):
     def __len__(self) -> int:
         return len(self.tiles)
 
+    def _resize_scale(self, image_id: str) -> float:
+        """Compute resize scale factor for resolution normalization."""
+        if self.target_width is None:
+            return 1.0
+        orig_w, _ = self._image_dims[image_id]
+        if orig_w <= 0:
+            return 1.0
+        return self.target_width / orig_w
+
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        from PIL import Image
+        from PIL import Image as PILImage
 
         tile = self.tiles[idx]
         img_path = self.image_dir / f"{tile['image_id']}.jpg"
-        full_image = np.array(Image.open(img_path).convert("RGB"))
+        full_image = PILImage.open(img_path).convert("RGB")
+
+        # Resolution normalization: resize to target_width
+        scale = self._resize_scale(tile["image_id"])
+        if scale != 1.0:
+            new_w = int(full_image.width * scale)
+            new_h = int(full_image.height * scale)
+            full_image = full_image.resize((new_w, new_h), PILImage.BILINEAR)
+
+        full_image = np.array(full_image)
+
+        # Scale tile bounds
+        x0 = int(tile["x0"] * scale)
+        y0 = int(tile["y0"] * scale)
+        x1 = int(tile["x1"] * scale)
+        y1 = int(tile["y1"] * scale)
 
         # Crop to tile bounds
-        crop = full_image[tile["y0"] : tile["y1"], tile["x0"] : tile["x1"]]
+        crop = full_image[y0:y1, x0:x1]
         h, w = crop.shape[:2]
 
-        points = tile["points_tile"].copy()
+        # Scale annotation points
+        points = tile["points_tile"].copy() * scale
         radii = _estimate_radii(points)
 
         # Render targets at crop size
@@ -294,6 +328,7 @@ def _get_augmentation_transform():
 
     spatial = A.Compose(
         [
+            A.RandomScale(scale_limit=(-0.3, 0.3), p=0.5),
             A.HorizontalFlip(p=0.5),
             A.VerticalFlip(p=0.5),
             A.RandomRotate90(p=0.5),
@@ -326,6 +361,8 @@ def train_model(
     batch_size: int = 16,
     lr: float = 1e-4,
     sigma: float = 5.0,
+    target_size: int = 256,
+    target_width: int | None = None,
     exclude_tiles: list[str] | None = None,
     device: str = "auto",
 ) -> Path:
@@ -366,6 +403,8 @@ def train_model(
         tile_metadata_path=tile_metadata_path,
         image_dir=image_dir,
         sigma=sigma,
+        target_size=target_size,
+        target_width=target_width,
         spatial_transform=spatial_transform,
         pixel_transform=pixel_transform,
         exclude_tiles=exclude_tiles,
@@ -462,6 +501,7 @@ def train_model(
         "batch_size": batch_size,
         "lr": lr,
         "sigma": sigma,
+        "target_width": target_width,
         "exclude_tiles": exclude_tiles,
         "n_tiles": len(dataset),
         "best_loss": best_loss,

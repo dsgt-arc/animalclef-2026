@@ -48,10 +48,12 @@ def main():
 
     # Load model
     config_path = args.model.parent / "config.json"
+    target_width = None
     if config_path.exists():
         with open(config_path) as f:
             config = json.load(f)
         encoder_name = config.get("encoder_name", "resnet34")
+        target_width = config.get("target_width")
     else:
         encoder_name = "resnet34"
 
@@ -127,6 +129,7 @@ def main():
                 threshold_abs=thresh,
                 device=args.device,
                 use_tta=False,
+                target_width=target_width,
             )
 
             # Filter to annotated tile regions
