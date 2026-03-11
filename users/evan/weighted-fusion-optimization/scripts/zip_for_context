@@ -9,8 +9,22 @@ output_path="${repo_root}/${output_name}"
 
 cd "${repo_root}"
 
-zip -r "${output_path}" src pyproject.toml README.md experiments \
-  -x 'src/animalclef_2026.egg-info/*' 'src/animalclef_2026.egg-info' '*/__pycache__/*' '*.pyc'
+rm -f "${output_path}"
+
+targets=(
+  src
+  experiments/000-template
+  pyproject.toml
+  AGENTS.md
+)
+
+zip -r "${output_path}" "${targets[@]}" \
+  -x 'src/animalclef_2026.egg-info/*' \
+     'src/animalclef_2026.egg-info' \
+     'experiments/000-template/artifacts/*' \
+     '*/__pycache__/*' \
+     '*.pyc' \
+     '*.pyo'
 
 echo "Created ${output_path}"
 echo

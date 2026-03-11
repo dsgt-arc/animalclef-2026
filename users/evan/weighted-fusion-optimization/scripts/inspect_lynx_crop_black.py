@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+"""
+Run example:
+PYTHONPATH=src python scripts/inspect_lynx_crop_black.py \
+  --root-dir ~/scratch/animalclef2026 \
+  --output-dir artifacts/debug/lynx-crop-black \
+  --split all \
+  --max-images 300 \
+  --shuffle \
+  --seed 42
+"""
+
 import argparse
 from pathlib import Path
 

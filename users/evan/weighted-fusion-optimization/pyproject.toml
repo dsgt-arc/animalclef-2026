@@ -23,7 +23,7 @@ dependencies = [
   "timm>=1.0.20",
   "torch>=2.2",
   "torchvision>=0.17",
-  "transformers>=4.47.0,<4.56",
+  "transformers>=4.57.0",
   "accelerate>=0.33.0",
   "typer",
   "wildlife-datasets>=1.0.0",
@@ -33,16 +33,22 @@ dependencies = [
   "huggingface-hub",
   "safetensors",
   "opencv-python",
+  "clip",
   "kornia",
   "lightglue",
+  "igraph>=0.11",
+  "ultralytics>=8.4.0",
+  "matplotlib>=3.8",
   "jupyter",
 ]
 
 [project.scripts]
 animalclef-pipeline = "animalclef_pipeline.main:main"
+animalclef-cross-val = "animalclef_pipeline.runners.cross_val:main"
 
 [project.optional-dependencies]
-yolo = ["ultralytics>=8.2"]
+yolo = ["ultralytics>=8.4.0"]
+faiss = ["faiss-cpu>=1.8.0"]
 
 # add project scripts
 
@@ -59,3 +65,5 @@ link-mode = "copy"
 [tool.uv.sources]
 # Install the latest wildlife-tools (includes WildFusion + gluefactory/LightGlue updates).
 wildlife-tools = { git = "https://github.com/WildlifeDatasets/wildlife-tools" }
+clip = { git = "https://github.com/ultralytics/CLIP.git" }
+transformers = { git = "https://github.com/huggingface/transformers" }
