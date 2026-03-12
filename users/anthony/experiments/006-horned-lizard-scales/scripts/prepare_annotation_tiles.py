@@ -1,7 +1,11 @@
-"""Prepare annotation tiles: crop images into 20x20 grid and package as tarball.
+"""Prepare annotation tiles: crop images into NxN grid and package as tarball.
+
+Tiles are cropped from resolution-normalized images (--target-width), so annotators
+see scales at the same pixel size the model trains on. Each tile includes surrounding
+context with a red box marking the annotation region.
 
 Usage:
-    uv run python scripts/prepare_annotation_tiles.py [--images IMG1 IMG2 ...] [--grid 20]
+    uv run python scripts/prepare_annotation_tiles.py [--images IMG1 IMG2 ...] [--grid 10]
 
 Output:
     artifacts/annotation/annotation_tiles.tar.gz
@@ -15,7 +19,7 @@ import json
 import tarfile
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 
 DEFAULT_IMAGE_DIR = Path(
@@ -29,34 +33,93 @@ DEFAULT_IMAGES = [
     "e0055f76f6f0eb20",  # 2080 scales (p75)
 ]
 
+# Context padding around each tile (pixels in normalized image)
+CONTEXT_PAD = 64
 
-def crop_tiles(image: Image.Image, image_id: str, grid: int = 20) -> list[dict]:
-    """Crop image into grid×grid tiles, return metadata for each tile."""
-    w, h = image.size
-    tile_w = w / grid
-    tile_h = h / grid
+
+def crop_tiles(
+    image: Image.Image,
+    image_id: str,
+    grid: int = 10,
+    orig_w: int | None = None,
+    orig_h: int | None = None,
+) -> list[dict]:
+    """Crop image into grid×grid tiles with context, return metadata for each tile.
+
+    Each tile PNG shows the annotation region plus CONTEXT_PAD pixels of surrounding
+    context. A red border marks the annotation region boundary. Metadata records both
+    the annotation bounds (in original image coords) and the context bounds.
+
+    Args:
+        image: Resolution-normalized PIL image.
+        image_id: Image identifier.
+        grid: Grid divisions per axis.
+        orig_w: Original image width (before normalization), for coordinate mapping.
+        orig_h: Original image height (before normalization), for coordinate mapping.
+    """
+    norm_w, norm_h = image.size
+    tile_w = norm_w / grid
+    tile_h = norm_h / grid
+
+    # Scale factor from normalized -> original coords
+    scale = orig_w / norm_w if orig_w else 1.0
 
     tiles = []
     for row in range(grid):
         for col in range(grid):
-            x0 = int(col * tile_w)
-            y0 = int(row * tile_h)
-            x1 = int((col + 1) * tile_w)
-            y1 = int((row + 1) * tile_h)
+            # Annotation region in normalized coords
+            ax0 = int(col * tile_w)
+            ay0 = int(row * tile_h)
+            ax1 = int((col + 1) * tile_w)
+            ay1 = int((row + 1) * tile_h)
 
-            tile_img = image.crop((x0, y0, x1, y1))
+            # Context region (clamped to image bounds)
+            cx0 = max(0, ax0 - CONTEXT_PAD)
+            cy0 = max(0, ay0 - CONTEXT_PAD)
+            cx1 = min(norm_w, ax1 + CONTEXT_PAD)
+            cy1 = min(norm_h, ay1 + CONTEXT_PAD)
+
+            # Crop with context
+            tile_img = image.crop((cx0, cy0, cx1, cy1)).copy()
+
+            # Draw red border around annotation region (relative to context crop)
+            draw = ImageDraw.Draw(tile_img)
+            box_x0 = ax0 - cx0
+            box_y0 = ay0 - cy0
+            box_x1 = ax1 - cx0
+            box_y1 = ay1 - cy0
+            for offset in range(2):  # 2px thick border
+                draw.rectangle(
+                    [
+                        box_x0 - offset,
+                        box_y0 - offset,
+                        box_x1 + offset,
+                        box_y1 + offset,
+                    ],
+                    outline="red",
+                )
+
             tile_name = f"{image_id}_r{row:02d}_c{col:02d}.jpg"
 
+            # Annotation bounds in ORIGINAL image coords (for training pipeline)
             tiles.append(
                 {
                     "tile_name": tile_name,
                     "image_id": image_id,
                     "row": row,
                     "col": col,
-                    "x0": x0,
-                    "y0": y0,
-                    "x1": x1,
-                    "y1": y1,
+                    "x0": int(ax0 * scale),
+                    "y0": int(ay0 * scale),
+                    "x1": int(ax1 * scale),
+                    "y1": int(ay1 * scale),
+                    # Context bounds in normalized coords (for the annotator)
+                    "context_x0": cx0,
+                    "context_y0": cy0,
+                    "ann_offset_x": ax0 - cx0,
+                    "ann_offset_y": ay0 - cy0,
+                    "ann_w": ax1 - ax0,
+                    "ann_h": ay1 - ay0,
+                    "norm_scale": scale,
                     "tile_img": tile_img,
                 }
             )
@@ -72,7 +135,7 @@ def main():
     parser.add_argument(
         "--image-dir", type=Path, default=DEFAULT_IMAGE_DIR, help="Image directory"
     )
-    parser.add_argument("--grid", type=int, default=20, help="Grid size (NxN)")
+    parser.add_argument("--grid", type=int, default=10, help="Grid size (NxN)")
     parser.add_argument(
         "--output-dir",
         type=Path,
@@ -84,6 +147,12 @@ def main():
         type=Path,
         default=Path("artifacts/detections"),
         help="Detection JSONs to include for pre-annotation",
+    )
+    parser.add_argument(
+        "--target-width",
+        type=int,
+        default=1500,
+        help="Normalize images to this width before tiling (0 = no normalization)",
     )
     args = parser.parse_args()
 
@@ -102,11 +171,22 @@ def main():
             continue
 
         image = Image.open(img_path).convert("RGB")
-        print(
-            f"{image_id}: {image.size[0]}x{image.size[1]} -> {args.grid}x{args.grid} tiles"
-        )
+        orig_w, orig_h = image.size
 
-        tiles = crop_tiles(image, image_id, args.grid)
+        # Resolution normalization
+        if args.target_width > 0:
+            scale = args.target_width / orig_w
+            new_w = args.target_width
+            new_h = int(orig_h * scale)
+            image = image.resize((new_w, new_h), Image.BILINEAR)
+            print(
+                f"{image_id}: {orig_w}x{orig_h} -> {new_w}x{new_h} (normalized) "
+                f"-> {args.grid}x{args.grid} tiles"
+            )
+        else:
+            print(f"{image_id}: {orig_w}x{orig_h} -> {args.grid}x{args.grid} tiles")
+
+        tiles = crop_tiles(image, image_id, args.grid, orig_w, orig_h)
         for tile in tiles:
             tile_img = tile.pop("tile_img")
             tile_path = tile_dir / tile["tile_name"]
@@ -117,7 +197,13 @@ def main():
     meta_path = output_dir / "tile_metadata.json"
     with open(meta_path, "w") as f:
         json.dump(
-            {"grid": args.grid, "images": args.images, "tiles": all_metadata},
+            {
+                "grid": args.grid,
+                "images": args.images,
+                "target_width": args.target_width,
+                "context_pad": CONTEXT_PAD,
+                "tiles": all_metadata,
+            },
             f,
             indent=2,
         )

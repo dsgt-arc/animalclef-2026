@@ -11,7 +11,7 @@
 Usage:
     tar xzf annotation_tiles.tar.gz
 
-    # Annotate with pre-loaded watershed detections (delete bad, add missed)
+    # Annotate with pre-loaded detections (delete bad, add missed)
     uv run annotate_napari.py --n 20
 
     # Without pre-loaded detections
@@ -25,6 +25,10 @@ Controls:
     - Press 'Q' to save current tile and quit
     - Press 'Shift+Q' to quit without saving current tile
     - Already-annotated tiles are skipped (delete annotations.json to restart)
+
+Tiles show surrounding context with a red box marking the annotation region.
+Points outside the red box are ignored when saving. Points are stored in
+original image coordinates for compatibility with the training pipeline.
 """
 
 from __future__ import annotations
@@ -54,7 +58,8 @@ def save_annotations(path: Path, annotations: dict) -> None:
 def _get_tile_detections(tile: dict, detections_dir: Path) -> list[list[float]]:
     """Get detected scale centers that fall within this tile's bounds.
 
-    Returns list of [x, y] in tile-local coordinates.
+    Returns list of [x, y] in tile-local coordinates. If tile has context
+    padding, coordinates are relative to the context crop (not annotation region).
     """
     det_path = detections_dir / f"{tile['image_id']}.json"
     if not det_path.exists():
@@ -63,15 +68,25 @@ def _get_tile_detections(tile: dict, detections_dir: Path) -> list[list[float]]:
     with open(det_path) as f:
         det_data = json.load(f)
 
+    # Original image coords of the annotation region
     x0, y0 = tile["x0"], tile["y0"]
     x1, y1 = tile["x1"], tile["y1"]
+
+    # Offset for context padding (if present)
+    ann_offset_x = tile.get("ann_offset_x", 0)
+    ann_offset_y = tile.get("ann_offset_y", 0)
+    norm_scale = tile.get("norm_scale", 1.0)
 
     points = []
     for s in det_data["scales"]:
         cx, cy = s["cx"], s["cy"]
         if x0 <= cx <= x1 and y0 <= cy <= y1:
-            # Convert to tile-local coordinates
-            points.append([cx - x0, cy - y0])
+            # Convert from original image coords to context-crop coords:
+            # 1. original -> normalized: divide by norm_scale
+            # 2. normalized -> context-crop: add ann_offset (context origin to ann origin)
+            tile_x = (cx - x0) / norm_scale + ann_offset_x
+            tile_y = (cy - y0) / norm_scale + ann_offset_y
+            points.append([tile_x, tile_y])
 
     return points
 
@@ -117,12 +132,60 @@ def run_annotation_session(
     viewer.title = label
     print(f"\n{label} (row={tile['row']}, col={tile['col']})")
 
+    def _filter_points_to_annotation_region(points_yx, tile):
+        """Filter points to only those within the annotation region (red box).
+
+        Args:
+            points_yx: list of [y, x] points in context-crop coordinates.
+            tile: tile metadata dict.
+
+        Returns:
+            Filtered list of [y, x] points.
+        """
+        ann_offset_x = tile.get("ann_offset_x", 0)
+        ann_offset_y = tile.get("ann_offset_y", 0)
+        ann_w = tile.get("ann_w", tile["x1"] - tile["x0"])
+        ann_h = tile.get("ann_h", tile["y1"] - tile["y0"])
+
+        filtered = []
+        for y, x in points_yx:
+            if (
+                ann_offset_x <= x <= ann_offset_x + ann_w
+                and ann_offset_y <= y <= ann_offset_y + ann_h
+            ):
+                filtered.append([y, x])
+        return filtered
+
     def _save_current():
         """Save the current tile's annotations."""
         tile = tiles[state["idx"]]
-        points = points_layer.data.tolist()
-        # Convert [y, x] -> [x, y]
-        xy_points = [[p[1], p[0]] for p in points]
+        all_points = points_layer.data.tolist()
+
+        # Filter to annotation region only
+        filtered = _filter_points_to_annotation_region(all_points, tile)
+
+        # Convert from context-crop [y, x] to annotation-region [x, y]
+        ann_offset_x = tile.get("ann_offset_x", 0)
+        ann_offset_y = tile.get("ann_offset_y", 0)
+        norm_scale = tile.get("norm_scale", 1.0)
+
+        # points_tile: in original image tile-local coords
+        # points_image: in original image absolute coords
+        points_tile = []
+        points_image = []
+        for y, x in filtered:
+            # Context-crop coords -> annotation-region coords (normalized)
+            ax = x - ann_offset_x
+            ay = y - ann_offset_y
+            # Normalized -> original image tile-local coords
+            tx = ax * norm_scale
+            ty = ay * norm_scale
+            points_tile.append([tx, ty])
+            points_image.append([tx + tile["x0"], ty + tile["y0"]])
+
+        n_outside = len(all_points) - len(filtered)
+        if n_outside > 0:
+            print(f"  ({n_outside} points outside red box ignored)")
 
         annotations[tile["tile_name"]] = {
             "image_id": tile["image_id"],
@@ -130,13 +193,13 @@ def run_annotation_session(
             "col": tile["col"],
             "x0": tile["x0"],
             "y0": tile["y0"],
-            "points_tile": xy_points,
-            "points_image": [[p[0] + tile["x0"], p[1] + tile["y0"]] for p in xy_points],
-            "n_points": len(xy_points),
+            "points_tile": points_tile,
+            "points_image": points_image,
+            "n_points": len(points_tile),
         }
         save_annotations(output_path, annotations)
         n_done = done_before + state["idx"] + 1
-        print(f"  Saved {len(xy_points)} points ({n_done}/{total} annotated)")
+        print(f"  Saved {len(points_tile)} points ({n_done}/{total} annotated)")
 
     def _load_tile(idx):
         """Load a tile into the viewer."""
@@ -285,6 +348,7 @@ def main():
     print(
         "Controls: click=add, select+delete=remove, N=next, Shift+S=skip, Q=save+quit, Shift+Q=quit"
     )
+    print("Red box = annotation region. Points outside the box are ignored on save.")
 
     if not remaining:
         print("All tiles annotated!")
