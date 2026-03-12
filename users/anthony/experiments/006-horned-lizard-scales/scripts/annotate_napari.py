@@ -21,7 +21,7 @@ Controls:
     - Click to add a point (scale center)
     - Select point + Delete/Backspace to remove false positives
     - Press 'N' to save current tile and load the next one
-    - Press 'S' to skip current tile (not saved to annotations)
+    - Press 'Shift+S' to skip current tile (not saved to annotations)
     - Press 'Q' to save current tile and quit
     - Press 'Shift+Q' to quit without saving current tile
     - Already-annotated tiles are skipped (delete annotations.json to restart)
@@ -176,7 +176,7 @@ def run_annotation_session(
             return
         _load_tile(state["idx"])
 
-    @viewer.bind_key("s")
+    @viewer.bind_key("Shift-S")
     def skip_tile(viewer):
         """Skip current tile without saving."""
         tile = tiles[state["idx"]]
@@ -283,7 +283,7 @@ def main():
         f"queued: {len(remaining)} (randomized)"
     )
     print(
-        "Controls: click=add, select+delete=remove, N=next, S=skip, Q=save+quit, Shift+Q=quit"
+        "Controls: click=add, select+delete=remove, N=next, Shift+S=skip, Q=save+quit, Shift+Q=quit"
     )
 
     if not remaining:
