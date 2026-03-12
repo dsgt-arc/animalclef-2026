@@ -379,3 +379,60 @@ Threshold sweep (8 images, no TTA):
 Resolution normalization improves F1 by +14% over the best previous round-01 model.
 The recall improvement (0.682 → 0.749) confirms that consistent scale pixel size
 helps the model detect on small images it previously struggled with.
+
+### Round 3 annotation + training (2026-03-11)
+
+**New annotations**: 5 new images selected across the resolution range (854–2314px wide),
+annotated with round-02-resnorm model predictions as pre-annotations in napari.
+
+| Image | Width | Pre-ann | Final | Jaccard | Med shift | EMD |
+|-------|-------|---------|-------|---------|-----------|-----|
+| 8aae4a29926c9d75 | 854 | 197 | 301 | 0.709 | 0.0px | 4.2 |
+| 3f80eceaad23e36d | 1168 | 600 | 789 | 0.618 | 6.0px | 7.4 |
+| 3dbb0d62aedd895c | 1444 | 808 | 653 | 0.614 | 3.4px | 7.8 |
+| 82ecd633a6371f33 | 1799 | 17 | 187 | 0.079 | 26.6px | 35.1 |
+| d04932ab56daf49a | 2314 | 329 | 537 | 0.442 | 61.8px | 43.8 |
+
+**Pre-annotation quality** (round-02-resnorm model, threshold=0.20):
+- 91% of model predictions kept (1,783/1,951)
+- 9% removed as false positives (168)
+- 22% of final points were manually added (547/2,467)
+- ~3.5× annotation speedup vs from-scratch labeling
+- Median Jaccard (r=10px): 0.59 — model under-detects on large/atypical images
+
+**Merged dataset**: 100 tiles (45 positive, 55 negative), 4,125 points, 13 images.
+
+**Pre-annotation quality across rounds** (tiles with both pre + final points):
+
+| Round | Pre-ann source | Pre | Final | Kept | Added | Jaccard | EMD |
+|-------|----------------|-----|-------|------|-------|---------|-----|
+| 01 | Watershed | 286 | 600 | 75% | 64% | 0.395 | 15.5px |
+| 02 | Round-00 model | 215 | 1,058 | 100% | 62% | 0.224 | 16.2px |
+| **03** | **Round-02 resnorm** | **1,951** | **2,467** | **91%** | **22%** | **0.608** | **6.4px** |
+
+The self-training loop is working: pre-annotation quality improved substantially each
+round. Round 03 provided a ~3.5× speedup over from-scratch annotation.
+
+**Training**: round-03-resnorm with `--target-width 1500` + RandomScale, 300 epochs,
+best loss 7.36 (25 min on RTX 6000).
+
+Threshold sweep (13 images, no TTA):
+
+| threshold | P     | R     | F1    | TP   | FP   | FN   | med_det |
+|-----------|-------|-------|-------|------|------|------|---------|
+| 0.05–0.15 | 0.589 | 0.715 | 0.646 | 2949 | 2058 | 1176 | 3,951   |
+| 0.20      | 0.792 | 0.376 | 0.509 | 1549 | 407  | 2576 | 1,687   |
+| 0.25      | 0.827 | 0.293 | 0.433 | 1209 | 253  | 2916 | 1,235   |
+
+**F1=0.646 — worse than round-02's 0.719 despite 3× more data.** The model appears
+to be underfitting: best loss 7.36 (vs 6.37 for round-02 with 16 tiles), and loss was
+still decreasing at epoch 300. With 45 tiles the model needs more training capacity
+(more epochs or larger batch size).
+
+Per-image breakdown at threshold=0.15 shows mixed results:
+- Old images (8): F1 range 0.66–0.78, comparable to round-02
+- New images (5): F1 range 0.50–0.77, more variable — the model is spreading its
+  capacity across more diverse images but not fitting any of them as well
+
+**Possible improvements**: increase epochs to 500+, use larger batch size, or try
+a larger encoder (resnet50). The expanded dataset should support more capacity.
