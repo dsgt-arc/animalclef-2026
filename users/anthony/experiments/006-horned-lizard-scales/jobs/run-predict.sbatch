@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=lizard-predict
+#SBATCH --job-name=lizard-pred
 #SBATCH --output=logs/predict-%j.out
 #SBATCH --error=logs/predict-%j.err
 #SBATCH --time=01:00:00

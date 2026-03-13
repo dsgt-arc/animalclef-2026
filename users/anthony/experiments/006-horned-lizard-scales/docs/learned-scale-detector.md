@@ -436,3 +436,60 @@ Per-image breakdown at threshold=0.15 shows mixed results:
 
 **Possible improvements**: increase epochs to 500+, use larger batch size, or try
 a larger encoder (resnet50). The expanded dataset should support more capacity.
+
+### Round 4 annotation + training (2026-03-12)
+
+**New annotations**: 7 new images annotated with context-padded tiles (64px context
+with red box around annotation region, normalized to 1500px width). 10×10 grid.
+218 tiles annotated (32 non-empty), 2,348 points.
+
+**Annotation tooling improvements**:
+- Tiles normalized to `target_width=1500` before tiling (annotators see scales at training size)
+- 64px context padding around each tile with red border marking annotation region
+- Points outside red box automatically filtered on save
+- Strategic image selection script (`select_annotation_images.py`): categorizes by
+  detection density + coefficient of variation into easy/hard/edge buckets
+
+**Two models trained**:
+
+| Model | Data | Epochs | Non-empty tiles | Images | Best loss |
+|-------|------|--------|-----------------|--------|-----------|
+| round-04 | Round 04 only | 300 | 32 | 7 | 16.09 |
+| round-04-merged | All rounds (01–04) | 500 | 77 | 20 | 2.34 |
+
+**Evaluation** (threshold sweep on round-04 annotations, 7 images):
+
+Round-04-only model:
+
+| threshold | P     | R     | F1    | TP   | FP   | FN   | med_det |
+|-----------|-------|-------|-------|------|------|------|---------|
+| 0.25      | 0.694 | 0.405 | 0.511 | 950  | 418  | 1398 | 677     |
+| 0.30      | 0.804 | 0.299 | 0.436 | 702  | 171  | 1646 | 339     |
+| 0.40      | 0.974 | 0.095 | 0.172 | 222  | 6    | 2126 | 17      |
+
+Round-04-merged model:
+
+| threshold | P     | R     | F1    | TP   | FP   | FN   | med_det |
+|-----------|-------|-------|-------|------|------|------|---------|
+| 0.10      | 0.838 | 0.392 | 0.534 | 921  | 178  | 1427 | 409     |
+| 0.15      | 0.888 | 0.351 | 0.503 | 824  | 104  | 1524 | 259     |
+| 0.20      | 0.958 | 0.221 | 0.360 | 520  | 23   | 1828 | 60      |
+
+**F1 regression continues**: Both models underperform round-02 (F1=0.719).
+The merged model (F1=0.534) is slightly better than round-04-only (F1=0.511)
+but both have low recall — the model is very conservative. Higher loss for
+round-04-only (16.09) suggests 32 tiles from 7 images is insufficient diversity.
+
+**Prediction on all 268 images** (round-04-only, threshold=0.25):
+Median 1,711 scales/image, max 4,956 — still over-detecting globally.
+
+### Round 5 annotation (2026-03-13)
+
+**Grid reduction**: Switched from 10×10 to **5×5 grid** to increase scales per tile
+and reduce class imbalance (85% of round-04 tiles were empty at 10×10).
+
+5 new images annotated with 5×5 grid: 27 tiles (13 non-empty), 2,187 points.
+Average **168 points per non-empty tile** (vs 73 in round-04 at 10×10) — coarser
+grid significantly increases annotation density.
+
+**Merged dataset**: 345 tiles (90 non-empty), 8,660 points, 25 images.
