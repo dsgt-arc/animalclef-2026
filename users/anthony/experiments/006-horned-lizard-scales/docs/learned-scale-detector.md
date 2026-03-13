@@ -493,3 +493,26 @@ Average **168 points per non-empty tile** (vs 73 in round-04 at 10×10) — coar
 grid significantly increases annotation density.
 
 **Merged dataset**: 345 tiles (90 non-empty), 8,660 points, 25 images.
+
+### Cross-round generalization test (2026-03-13)
+
+Evaluated both round-04 models on **unseen round-05 images** (5 images, 5×5 grid,
+2,187 GT points) to measure true generalization:
+
+| Model | Best F1 | Threshold | P | R | Training data |
+|-------|---------|-----------|---|---|---------------|
+| round-04-only | **0.653** | 0.25 | 0.618 | 0.692 | 32 tiles, 7 images (round 04) |
+| round-04-merged | 0.609 | 0.10 | 0.713 | 0.532 | 77 tiles, 20 images (rounds 01–04) |
+
+**Key finding**: The round-04-only model generalizes *better* than the merged model
+despite having less data. The round-04-only model has higher recall (0.692 vs 0.532)
+while the merged model is overly conservative (higher precision but misses too many scales).
+
+**Interpretation**: Rounds 01–03 used pre-normalization annotation tooling (raw image
+tiles without resolution normalization or context padding). These older annotations
+are likely noisier and inconsistent with the round-04 annotations made with improved
+tooling. Mixing clean and noisy annotations hurts more than the extra data helps.
+
+**Strategy going forward**: Drop rounds 01–03 annotations. Use only annotations made
+with the improved tooling (normalized tiles, context padding, red box) starting from
+round 04. Use 5×5 grid for future annotations.
