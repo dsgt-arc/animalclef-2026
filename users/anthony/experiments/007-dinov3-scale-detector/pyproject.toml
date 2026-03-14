@@ -1,0 +1,31 @@
+[project]
+name = "dinov3-scales"
+version = "0.1.0"
+description = "DINOv3 + OT loss scale detector for AnimalCLEF 2026"
+requires-python = ">=3.11"
+dependencies = [
+    "torch",
+    "torchvision",
+    "transformers>=5.3",
+    "geomloss",
+    "albumentations>=1.3",
+    "tensorboard",
+    "typer",
+    "tqdm",
+    "numpy",
+    "Pillow",
+    "lizard-scales",
+]
+
+[project.scripts]
+dinov3-scales = "dinov3_scales.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dinov3_scales"]
+
+[tool.uv.sources]
+lizard-scales = { path = "../006-horned-lizard-scales" }
