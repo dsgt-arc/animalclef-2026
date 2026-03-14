@@ -53,54 +53,54 @@ def ot_counting_loss(
     loss_count = F.l1_loss(pred_counts, gt_counts.to(pred_density.device))
 
     # 2. OT loss: Sinkhorn divergence between predicted density and GT points
-    sinkhorn = SamplesLoss("sinkhorn", blur=ot_blur, scaling=0.9)
-    loss_ot = torch.tensor(0.0, device=pred_density.device)
-    n_valid = 0
+    # Batched: downsample all densities at once, pad GT points, single SamplesLoss call
+    sinkhorn = SamplesLoss("sinkhorn", blur=ot_blur, scaling=0.9, backend="tensorized")
+
+    # Downsample all densities at once
+    density_small = F.interpolate(
+        density, size=(ot_size, ot_size), mode="bilinear", align_corners=False
+    )  # (B, 1, ot_size, ot_size)
+    density_flat = density_small.view(B, -1)  # (B, ot_size^2)
+
+    # Pre-compute grid coords (shared across batch)
+    gy, gx = torch.meshgrid(
+        torch.linspace(0, H - 1, ot_size, device=pred_density.device),
+        torch.linspace(0, W - 1, ot_size, device=pred_density.device),
+        indexing="ij",
+    )
+    grid_coords = torch.stack([gx.reshape(-1), gy.reshape(-1)], dim=1)  # (ot_size^2, 2)
+    pred_cloud = (
+        grid_coords.unsqueeze(0).expand(B, -1, -1).contiguous()
+    )  # (B, ot_size^2, 2)
+
+    # Normalize density to weights per sample
+    density_sums = density_flat.sum(dim=1, keepdim=True).clamp(min=1e-6)  # (B, 1)
+    pred_weights = density_flat / density_sums  # (B, ot_size^2)
+
+    # Pad GT points to max length for batched computation
+    valid_mask = torch.zeros(B, dtype=torch.bool, device=pred_density.device)
+    max_pts = max(len(p) for p in gt_points) if gt_points else 1
+    max_pts = max(max_pts, 1)  # at least 1 to avoid empty tensors
+    gt_cloud = torch.zeros(B, max_pts, 2, device=pred_density.device)
+    gt_weights_batch = torch.zeros(B, max_pts, device=pred_density.device)
 
     for b in range(B):
         pts = gt_points[b]
-        if len(pts) == 0:
+        n = len(pts)
+        if n == 0:
             continue
+        valid_mask[b] = True
+        gt_cloud[b, :n] = pts.to(pred_density.device).float()
+        gt_weights_batch[b, :n] = 1.0 / n  # uniform, zero-padded entries stay 0
 
-        # Downsample density for computational efficiency
-        density_b = density[b : b + 1]  # (1, 1, H, W)
-        density_small = F.interpolate(
-            density_b, size=(ot_size, ot_size), mode="bilinear", align_corners=False
-        )
-        density_flat = density_small.view(-1)  # (ot_size^2,)
-
-        # Avoid degenerate case where density sums to ~0
-        density_sum = density_flat.sum()
-        if density_sum < 1e-6:
-            continue
-
-        # Spatial softmax: normalize density to probability distribution
-        weights = density_flat / density_sum  # (ot_size^2,)
-
-        # Generate pixel coordinates for downsampled grid
-        gy, gx = torch.meshgrid(
-            torch.linspace(0, H - 1, ot_size, device=pred_density.device),
-            torch.linspace(0, W - 1, ot_size, device=pred_density.device),
-            indexing="ij",
-        )
-        grid_coords = torch.stack(
-            [gx.reshape(-1), gy.reshape(-1)], dim=1
-        )  # (ot_size^2, 2)
-
-        # Weighted point cloud from predicted density
-        # SamplesLoss expects (1, N, D) with weights (1, N)
-        pred_cloud = grid_coords.unsqueeze(0)  # (1, ot_size^2, 2)
-        pred_weights = weights.unsqueeze(0)  # (1, ot_size^2)
-
-        # GT point cloud with uniform weights
-        gt_cloud = pts.to(pred_density.device).float().unsqueeze(0)  # (1, N_i, 2)
-        gt_weights = torch.ones(1, len(pts), device=pred_density.device) / len(pts)
-
-        loss_ot += sinkhorn(pred_weights, pred_cloud, gt_weights, gt_cloud)
-        n_valid += 1
-
-    if n_valid > 0:
-        loss_ot = loss_ot / n_valid
+    if valid_mask.any():
+        # Run batched Sinkhorn — geomloss handles per-sample weight normalization
+        ot_losses = sinkhorn(
+            pred_weights, pred_cloud, gt_weights_batch, gt_cloud
+        )  # (B,)
+        loss_ot = ot_losses[valid_mask].mean()
+    else:
+        loss_ot = torch.tensor(0.0, device=pred_density.device)
 
     # 3. TV regularization (normalized by batch size and spatial dimensions)
     loss_tv = _total_variation(density) / (B * H * W)

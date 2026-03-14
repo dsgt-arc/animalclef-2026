@@ -120,6 +120,10 @@ class ScaleTileDatasetWithPoints(Dataset):
         h, w = crop.shape[:2]
 
         points = tile["points_tile"].copy() * scale
+        # Clamp points to tile bounds (floating point scaling can push coords
+        # just past the edge, which albumentations keypoint validation rejects)
+        points[:, 0] = np.clip(points[:, 0], 0, w - 1)
+        points[:, 1] = np.clip(points[:, 1], 0, h - 1)
         radii = _estimate_radii(points)
 
         heatmap = _render_gaussian_heatmap(points, h, w, self.sigma)
@@ -332,7 +336,8 @@ def train_model(
         dataset,
         batch_size=min(batch_size, len(dataset)),
         shuffle=True,
-        num_workers=0,
+        num_workers=min(4, len(dataset)),
+        persistent_workers=True,
         drop_last=False,
         collate_fn=collate,
     )
@@ -438,7 +443,8 @@ def train_model(
 
         if (epoch + 1) % 50 == 0:
             print(
-                f"  Epoch {epoch + 1}/{epochs}: loss={avg_loss:.4f} (best={best_loss:.4f})"
+                f"  Epoch {epoch + 1}/{epochs}: loss={avg_loss:.4f} (best={best_loss:.4f})",
+                flush=True,
             )
 
     # Save last checkpoint (decoder only)
