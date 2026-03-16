@@ -284,7 +284,12 @@ def train_model(
     from torch.utils.data import DataLoader
     from torch.utils.tensorboard import SummaryWriter
 
-    from .loss import focal_count_loss, ot_counting_loss
+    from .loss import (
+        UncertaintyWeightedLoss,
+        focal_count_loss,
+        ot_counting_loss,
+        total_variation,
+    )
     from .model import build_model
 
     if device == "auto":
@@ -353,7 +358,24 @@ def train_model(
         model = build_model(pretrained=pretrained).to(device)
 
     params = [p for p in model.parameters() if p.requires_grad]
-    optimizer = torch.optim.AdamW(params, lr=lr, weight_decay=1e-4)
+
+    # Uncertainty-weighted loss for focal-count-auto
+    uncertainty_module = None
+    if loss_type == "focal-count-auto":
+        uncertainty_module = UncertaintyWeightedLoss(
+            ["focal", "count", "tv", "radius"]
+        ).to(device)
+        optimizer = torch.optim.AdamW(
+            [
+                {"params": list(params)},
+                {"params": list(uncertainty_module.parameters()), "weight_decay": 0.0},
+            ],
+            lr=lr,
+            weight_decay=1e-4,
+        )
+    else:
+        optimizer = torch.optim.AdamW(params, lr=lr, weight_decay=1e-4)
+
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
 
     writer = SummaryWriter(log_dir=str(output_dir / "tensorboard"))
@@ -428,6 +450,45 @@ def train_model(
                         pred_radius[peak_mask], radius_maps[peak_mask]
                     )
                     loss = loss + 0.1 * loss_rad
+            elif loss_type == "focal-count-auto":
+                images, heatmaps, radius_maps = batch
+                images = images.to(device)
+                heatmaps = heatmaps.to(device)
+                radius_maps = radius_maps.to(device)
+
+                pred = model(images)
+                pred_heatmap = pred[:, :1]
+                pred_radius = pred[:, 1:]
+
+                # Compute individual loss terms as tensors
+                loss_focal = gaussian_focal_loss(pred_heatmap, heatmaps)
+
+                pred_sig = torch.sigmoid(pred_heatmap).clamp(1e-4, 1 - 1e-4)
+                pred_sum = pred_sig.view(pred.shape[0], -1).sum(dim=1)
+                target_sum = heatmaps.view(heatmaps.shape[0], -1).sum(dim=1)
+                loss_count = F.l1_loss(pred_sum, target_sum)
+
+                B, _, H, W = pred_heatmap.shape
+                loss_tv = total_variation(pred_sig) / (B * H * W)
+
+                peak_mask = heatmaps > 0.5
+                if peak_mask.any():
+                    loss_radius = F.smooth_l1_loss(
+                        pred_radius[peak_mask], radius_maps[peak_mask]
+                    )
+                else:
+                    loss_radius = torch.tensor(0.0, device=device)
+
+                loss, loss_dict = uncertainty_module(
+                    {
+                        "focal": loss_focal,
+                        "count": loss_count,
+                        "tv": loss_tv,
+                        "radius": loss_radius,
+                    }
+                )
+                for key, val in loss_dict.items():
+                    epoch_components[key] = epoch_components.get(key, 0.0) + val
             else:
                 images, heatmaps, radius_maps = batch
                 images = images.to(device)
@@ -475,6 +536,10 @@ def train_model(
                     if not k.startswith("encoder.")
                 }
                 torch.save(decoder_state, best_path)
+            if uncertainty_module is not None:
+                torch.save(
+                    uncertainty_module.state_dict(), output_dir / "uncertainty.pth"
+                )
 
         if (epoch + 1) % 50 == 0:
             print(
@@ -490,6 +555,8 @@ def train_model(
             k: v for k, v in model.state_dict().items() if not k.startswith("encoder.")
         }
         torch.save(decoder_state, output_dir / "last.pth")
+    if uncertainty_module is not None:
+        torch.save(uncertainty_module.state_dict(), output_dir / "uncertainty_last.pth")
 
     config = {
         "model_type": model_type,

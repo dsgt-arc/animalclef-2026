@@ -43,7 +43,7 @@ def focal_count_loss(
 
     # TV regularization
     B, _, H, W = pred.shape
-    loss_tv = _total_variation(pred_sig) / (B * H * W)
+    loss_tv = total_variation(pred_sig) / (B * H * W)
 
     total = loss_focal + lambda_count * loss_count + lambda_tv * loss_tv
 
@@ -55,7 +55,7 @@ def focal_count_loss(
     }
 
 
-def _total_variation(density: torch.Tensor) -> torch.Tensor:
+def total_variation(density: torch.Tensor) -> torch.Tensor:
     """Total variation regularization on density map.
 
     Args:
@@ -152,7 +152,7 @@ def ot_counting_loss(
         loss_ot = torch.tensor(0.0, device=pred_density.device)
 
     # 3. TV regularization (normalized by batch size and spatial dimensions)
-    loss_tv = _total_variation(density) / (B * H * W)
+    loss_tv = total_variation(density) / (B * H * W)
 
     total = loss_count + lambda_ot * loss_ot + lambda_tv * loss_tv
 
@@ -162,3 +162,41 @@ def ot_counting_loss(
         "tv": loss_tv.item(),
         "total": total.item(),
     }
+
+
+class UncertaintyWeightedLoss(torch.nn.Module):
+    """Kendall et al. uncertainty-weighted multi-task loss.
+
+    Each task gets a learnable log_sigma parameter. The weighted loss is:
+        loss_i / (2 * exp(2 * log_sigma_i)) + log_sigma_i
+
+    High log_sigma → low weight (noisy task). The +log_sigma regularizer
+    prevents all sigmas from diverging to infinity.
+    """
+
+    def __init__(self, task_names: list[str]):
+        super().__init__()
+        self.task_names = task_names
+        self.log_sigmas = torch.nn.Parameter(torch.zeros(len(task_names)))
+
+    def forward(
+        self, losses: dict[str, torch.Tensor]
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Weight losses by learned uncertainties.
+
+        Args:
+            losses: Dict mapping task name → scalar loss tensor (must require grad).
+
+        Returns:
+            (total_loss, info_dict) where info_dict has per-task log_sigma values.
+        """
+        total = torch.tensor(0.0, device=self.log_sigmas.device)
+        info = {}
+        for i, name in enumerate(self.task_names):
+            log_sigma = self.log_sigmas[i]
+            precision = torch.exp(-2 * log_sigma)
+            total = total + 0.5 * precision * losses[name] + log_sigma
+            info[f"{name}_log_sigma"] = log_sigma.item()
+            info[name] = losses[name].item()
+        info["total"] = total.item()
+        return total, info
