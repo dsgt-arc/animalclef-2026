@@ -108,33 +108,55 @@ uv run lizard-scales evaluate \
   --detections artifacts/detections-dinov3-focal-r04
 ```
 
-## Results (2026-03-15)
+## Results (2026-03-16)
 
-| Model | P | R | F1 | TP | FP | FN |
-|-------|-----|-----|------|------|------|------|
-| A: UNet + focal | 0.456 | **0.836** | **0.590** | 1829 | 2182 | 358 |
-| B: DINOv3 + OT | 0.486 | 0.080 | 0.137 | 175 | 185 | 2012 |
-| C: DINOv3 + focal | 0.441 | 0.046 | 0.083 | 100 | 127 | 2087 |
+| Model | Backbone | Loss | P | R | F1 | TP | FP | FN |
+|-------|----------|------|-----|-----|------|------|------|------|
+| **E: UNet + focal-count** | **UNet** | **focal+count+TV** | **0.715** | 0.653 | **0.683** | 1428 | 569 | 759 |
+| A: UNet + focal | UNet | focal | 0.456 | **0.836** | 0.590 | 1829 | 2182 | 358 |
+| D: UNet + OT | UNet | OT | 0.369 | 0.809 | 0.507 | 1769 | 3027 | 418 |
+| B: DINOv3 + OT | DINOv3 | OT | 0.486 | 0.080 | 0.137 | 175 | 185 | 2012 |
+| C: DINOv3 + focal | DINOv3 | focal | 0.441 | 0.046 | 0.083 | 100 | 127 | 2087 |
 
 ### Analysis
 
-- **UNet baseline (A) wins decisively.** F1=0.590 vs 0.137 and 0.083.
-- **Both DINOv3 models have very low recall** (~5-8%). They detect very few scales.
-- **A vs C** (same focal loss, different backbone): UNet >> DINOv3. The frozen ViT-B/16
-  features at 1/16 resolution are too coarse for fine-grained scale detection. Scales
-  are small (~10-20px) relative to ViT patches (16×16px), so individual scales fall
-  within or between patches and lack spatial resolution for precise localization.
-- **B vs C** (same backbone, different loss): OT beats focal on DINOv3 (0.137 vs 0.083),
-  suggesting OT loss helps, but not enough to overcome the weak backbone features.
-- **Conclusion**: For small-object point detection at this scale, a trainable CNN with
-  skip connections (UNet) significantly outperforms a frozen ViT backbone. The ViT's
-  coarse patch tokenization loses the spatial detail needed for precise localization.
+**Backbone comparison (A/D/E vs B/C):**
+- UNet >> DINOv3 across all loss functions. The frozen ViT-B/16 features at 1/16
+  resolution are too coarse for fine-grained scale detection (~10-20px objects vs
+  16×16px patches).
 
-### Possible improvements (not pursued)
+**Loss comparison on UNet (A vs D vs E):**
+- **Focal-count (E) is the best loss** (F1=0.683). The count+TV regularization
+  nearly doubles precision (0.456 → 0.715) by suppressing spurious detections,
+  at the cost of some recall (0.836 → 0.653). FP dropped from 2182 to 569.
+- **Pure OT (D) is the worst UNet loss** (F1=0.507). OT optimizes density
+  distribution matching, producing smooth/diffuse activations that hurt peak
+  extraction. More FP than focal (3027 vs 2182).
+- **Pure focal (A)** has the highest recall but over-detects heavily.
 
-- Fine-tune the DINOv3 encoder (unfreeze some layers) to adapt features to this domain
-- Use DINOv2/v3 at higher resolution or with smaller patch size (ViT-S/8)
-- Use DINOv3 features as auxiliary input to the UNet rather than replacing it
+**Loss comparison on DINOv3 (B vs C):**
+- OT beats focal (0.137 vs 0.083), but both are too low to be useful.
+
+### Key insight
+
+The focal-count loss combines the strengths of both approaches:
+- Focal loss for sharp peak detection (high recall)
+- Count regularization to suppress over-detection (high precision)
+- TV smoothing to reduce noise between real peaks
+
+The count term uses `L1(sum(sigmoid(pred)), sum(gt_heatmap))` — matching heatmap
+mass rather than integer point count, which is self-consistent with the focal
+target. Weight `lambda_count=0.001` balances the count term (~5) against focal (~30).
+
+### Per-image breakdown (Model E)
+
+| Image | P | R | F1 | GT | Det | Notes |
+|-------|-----|-----|------|-----|-----|-------|
+| 787faa253da22059 | 0.88 | 0.62 | 0.73 | 1231 | 867 | Best F1, large image |
+| d6f6cb7aee9d1acd | 0.69 | 0.81 | 0.74 | 77 | 90 | Small image, good balance |
+| 1f3430830baf4e5a | 0.94 | 0.54 | 0.69 | 423 | 245 | Very high precision |
+| 5303f1c53455f104 | 0.47 | 0.91 | 0.62 | 409 | 795 | Over-detects on this one |
+| 9d83a439928d966c | 0.00 | 0.00 | 0.00 | 47 | 0 | Zero detections — edge case |
 
 ## Notes
 
@@ -142,3 +164,5 @@ uv run lizard-scales evaluate \
 - First run will download ~350MB encoder weights; subsequent runs use cache.
 - The prior F1=0.653 from MEMORY.md was on a different eval split; the round-05
   evaluation gives F1=0.590 for Model A.
+- Focal-count lambda_count=0.001 (via --lambda-ot flag). Higher values (0.1) cause
+  the count term to dominate and degrade performance.
