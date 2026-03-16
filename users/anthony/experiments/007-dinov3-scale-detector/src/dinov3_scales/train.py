@@ -284,7 +284,7 @@ def train_model(
     from torch.utils.data import DataLoader
     from torch.utils.tensorboard import SummaryWriter
 
-    from .loss import ot_counting_loss
+    from .loss import focal_count_loss, ot_counting_loss
     from .model import build_model
 
     if device == "auto":
@@ -371,7 +371,7 @@ def train_model(
             model.encoder.eval()
 
         epoch_loss = 0.0
-        epoch_components = {"count": 0.0, "ot": 0.0, "tv": 0.0}
+        epoch_components: dict[str, float] = {}
         n_batches = 0
 
         for batch in loader:
@@ -393,10 +393,35 @@ def train_model(
                     lambda_tv=lambda_tv,
                     ot_blur=ot_blur,
                 )
-                for key in epoch_components:
-                    epoch_components[key] += loss_dict.get(key, 0.0)
+                for key, val in loss_dict.items():
+                    epoch_components[key] = epoch_components.get(key, 0.0) + val
 
                 # Add radius loss at peaks
+                peak_mask = heatmaps > 0.5
+                if peak_mask.any():
+                    loss_rad = F.smooth_l1_loss(
+                        pred_radius[peak_mask], radius_maps[peak_mask]
+                    )
+                    loss = loss + 0.1 * loss_rad
+            elif loss_type == "focal-count":
+                images, heatmaps, radius_maps = batch
+                images = images.to(device)
+                heatmaps = heatmaps.to(device)
+                radius_maps = radius_maps.to(device)
+
+                pred = model(images)
+                pred_heatmap = pred[:, :1]
+                pred_radius = pred[:, 1:]
+
+                loss, loss_dict = focal_count_loss(
+                    pred_heatmap,
+                    heatmaps,
+                    lambda_count=lambda_ot,  # reuse lambda_ot as count weight
+                    lambda_tv=lambda_tv,
+                )
+                for key, val in loss_dict.items():
+                    epoch_components[key] = epoch_components.get(key, 0.0) + val
+
                 peak_mask = heatmaps > 0.5
                 if peak_mask.any():
                     loss_rad = F.smooth_l1_loss(
@@ -433,11 +458,10 @@ def train_model(
         writer.add_scalar("train/loss", avg_loss, epoch)
         writer.add_scalar("train/lr", scheduler.get_last_lr()[0], epoch)
 
-        if loss_type == "ot":
-            for key in epoch_components:
-                writer.add_scalar(
-                    f"train/{key}", epoch_components[key] / max(n_batches, 1), epoch
-                )
+        for key in epoch_components:
+            writer.add_scalar(
+                f"train/{key}", epoch_components[key] / max(n_batches, 1), epoch
+            )
 
         if avg_loss < best_loss:
             best_loss = avg_loss

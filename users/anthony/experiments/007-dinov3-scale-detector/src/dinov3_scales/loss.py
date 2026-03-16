@@ -1,9 +1,58 @@
-"""DM-Count-style optimal transport loss for point-supervised counting."""
+"""Loss functions for point-supervised scale detection."""
 
 from __future__ import annotations
 
 import torch
 import torch.nn.functional as F
+
+
+def focal_count_loss(
+    pred: torch.Tensor,
+    target: torch.Tensor,
+    lambda_count: float = 0.1,
+    lambda_tv: float = 0.01,
+    alpha: float = 2.0,
+    beta: float = 4.0,
+) -> tuple[torch.Tensor, dict[str, float]]:
+    """Focal loss + count regularization + TV smoothing.
+
+    Combines CenterNet-style focal loss (for sharp peak detection) with
+    a global count term (to suppress over-detection) and TV regularization
+    (to suppress noisy activations between real peaks).
+
+    Args:
+        pred: (B, 1, H, W) raw logits — sigmoid applied internally.
+        target: (B, 1, H, W) GT heatmap [0, 1] (Gaussian-rendered).
+        lambda_count: Weight for count loss term.
+        lambda_tv: Weight for TV regularization.
+        alpha: Focal exponent for hard examples.
+        beta: Suppression exponent for negatives near peaks.
+
+    Returns:
+        (total_loss, loss_dict) with individual components.
+    """
+    from lizard_scales.train import gaussian_focal_loss
+
+    loss_focal = gaussian_focal_loss(pred, target, alpha=alpha, beta=beta)
+
+    # Count loss: L1 between predicted and GT heatmap sums
+    pred_sig = torch.sigmoid(pred).clamp(1e-4, 1 - 1e-4)
+    pred_sum = pred_sig.view(pred.shape[0], -1).sum(dim=1)
+    target_sum = target.view(target.shape[0], -1).sum(dim=1)
+    loss_count = F.l1_loss(pred_sum, target_sum)
+
+    # TV regularization
+    B, _, H, W = pred.shape
+    loss_tv = _total_variation(pred_sig) / (B * H * W)
+
+    total = loss_focal + lambda_count * loss_count + lambda_tv * loss_tv
+
+    return total, {
+        "focal": loss_focal.item(),
+        "count": loss_count.item(),
+        "tv": loss_tv.item(),
+        "total": total.item(),
+    }
 
 
 def _total_variation(density: torch.Tensor) -> torch.Tensor:
