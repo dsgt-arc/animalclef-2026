@@ -32,8 +32,11 @@ def train(
     output_dir: Path = typer.Option(
         Path("artifacts/models/round-00"), help="Output directory for checkpoints"
     ),
+    model_type: str = typer.Option(
+        "dinov3", help="Model type: 'dinov3' (frozen ViT) or 'unet' (ResNet34 UNet)"
+    ),
     pretrained: str = typer.Option(
-        "facebook/dinov3-vitb16-pretrain-lvd1689m", help="HuggingFace model ID"
+        "facebook/dinov3-vitb16-pretrain-lvd1689m", help="HuggingFace model ID (dinov3)"
     ),
     loss_type: str = typer.Option(
         "ot", help="Loss type: 'ot' (optimal transport) or 'focal' (Gaussian focal)"
@@ -56,15 +59,13 @@ def train(
 
     image_dir = image_dir.expanduser()
 
-    typer.echo(
-        f"Training DINOv3 detector: loss={loss_type}, epochs={epochs}, "
-        f"pretrained={pretrained}"
-    )
+    typer.echo(f"Training {model_type} detector: loss={loss_type}, epochs={epochs}")
     best = train_model(
         annotations_path=annotations,
         tile_metadata_path=tile_metadata,
         image_dir=image_dir,
         output_dir=output_dir,
+        model_type=model_type,
         pretrained=pretrained,
         loss_type=loss_type,
         epochs=epochs,
@@ -138,20 +139,28 @@ def predict(
     if config_path is None:
         config_path = model_path.parent / "config.json"
     pretrained = "facebook/dinov3-vitb16-pretrain-lvd1689m"
+    model_type = "dinov3"
     if config_path.exists():
         with open(config_path) as f:
             config = json_mod.load(f)
         pretrained = config.get("pretrained", pretrained)
+        model_type = config.get("model_type", "dinov3")
         if target_width is None:
             target_width = config.get("target_width")
 
-    # Build model and load decoder weights
-    model = build_model(pretrained=pretrained)
-    decoder_state = torch.load(model_path, map_location=device, weights_only=True)
-    # Merge decoder weights into full model state
-    full_state = model.state_dict()
-    full_state.update(decoder_state)
-    model.load_state_dict(full_state)
+    # Build and load model
+    if model_type == "unet":
+        from lizard_scales.model import build_model as build_unet
+
+        model = build_unet()
+        state = torch.load(model_path, map_location=device, weights_only=True)
+        model.load_state_dict(state)
+    else:
+        model = build_model(pretrained=pretrained)
+        decoder_state = torch.load(model_path, map_location=device, weights_only=True)
+        full_state = model.state_dict()
+        full_state.update(decoder_state)
+        model.load_state_dict(full_state)
     model = model.to(device)
     model.eval()
 

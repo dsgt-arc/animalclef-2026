@@ -242,6 +242,7 @@ def train_model(
     tile_metadata_path: Path,
     image_dir: Path,
     output_dir: Path,
+    model_type: str = "dinov3",
     pretrained: str = "facebook/dinov3-vitb16-pretrain-lvd1689m",
     loss_type: str = "ot",
     epochs: int = 300,
@@ -290,7 +291,8 @@ def train_model(
         device = "cuda" if torch.cuda.is_available() else "cpu"
 
     # Ensure target_size is divisible by 16 for ViT patch size
-    target_size = _make_divisible(target_size, 16)
+    if model_type == "dinov3":
+        target_size = _make_divisible(target_size, 16)
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -342,8 +344,13 @@ def train_model(
         collate_fn=collate,
     )
 
-    # Model — only decoder params are trainable
-    model = build_model(pretrained=pretrained).to(device)
+    # Build model
+    if model_type == "unet":
+        from lizard_scales.model import build_model as build_unet
+
+        model = build_unet().to(device)
+    else:
+        model = build_model(pretrained=pretrained).to(device)
 
     params = [p for p in model.parameters() if p.requires_grad]
     optimizer = torch.optim.AdamW(params, lr=lr, weight_decay=1e-4)
@@ -359,8 +366,9 @@ def train_model(
 
     for epoch in range(epochs):
         model.train()
-        # Keep encoder in eval mode (frozen BN stats)
-        model.encoder.eval()
+        # Keep encoder in eval mode for frozen DINOv3 (frozen BN stats)
+        if model_type == "dinov3":
+            model.encoder.eval()
 
         epoch_loss = 0.0
         epoch_components = {"count": 0.0, "ot": 0.0, "tv": 0.0}
@@ -433,13 +441,16 @@ def train_model(
 
         if avg_loss < best_loss:
             best_loss = avg_loss
-            # Save only decoder weights (encoder is frozen pretrained)
-            decoder_state = {
-                k: v
-                for k, v in model.state_dict().items()
-                if not k.startswith("encoder.")
-            }
-            torch.save(decoder_state, best_path)
+            if model_type == "unet":
+                torch.save(model.state_dict(), best_path)
+            else:
+                # Save only decoder weights (encoder is frozen pretrained)
+                decoder_state = {
+                    k: v
+                    for k, v in model.state_dict().items()
+                    if not k.startswith("encoder.")
+                }
+                torch.save(decoder_state, best_path)
 
         if (epoch + 1) % 50 == 0:
             print(
@@ -447,13 +458,17 @@ def train_model(
                 flush=True,
             )
 
-    # Save last checkpoint (decoder only)
-    decoder_state = {
-        k: v for k, v in model.state_dict().items() if not k.startswith("encoder.")
-    }
-    torch.save(decoder_state, output_dir / "last.pth")
+    # Save last checkpoint
+    if model_type == "unet":
+        torch.save(model.state_dict(), output_dir / "last.pth")
+    else:
+        decoder_state = {
+            k: v for k, v in model.state_dict().items() if not k.startswith("encoder.")
+        }
+        torch.save(decoder_state, output_dir / "last.pth")
 
     config = {
+        "model_type": model_type,
         "pretrained": pretrained,
         "loss_type": loss_type,
         "epochs": epochs,
