@@ -108,29 +108,37 @@ uv run lizard-scales evaluate \
   --detections artifacts/detections-dinov3-focal-r04
 ```
 
-## Results
+## Results (2026-03-15)
 
-| Model | P | R | F1 | Notes |
-|-------|---|---|----|----|
-| A: UNet + focal | — | — | 0.653* | *From MEMORY.md, round-04-only on unseen |
-| B: DINOv3 + OT | — | — | — | |
-| C: DINOv3 + focal | — | — | — | |
+| Model | P | R | F1 | TP | FP | FN |
+|-------|-----|-----|------|------|------|------|
+| A: UNet + focal | 0.456 | **0.836** | **0.590** | 1829 | 2182 | 358 |
+| B: DINOv3 + OT | 0.486 | 0.080 | 0.137 | 175 | 185 | 2012 |
+| C: DINOv3 + focal | 0.441 | 0.046 | 0.083 | 100 | 127 | 2087 |
 
-## Expected Outcomes
+### Analysis
 
-- **DINOv3 backbone** should provide better features for distinguishing scales from
-  background texture, since ViT self-attention captures long-range spatial patterns
-  that CNNs miss at the tile level.
-- **OT loss** should improve spatial precision by directly optimizing point-to-density
-  alignment instead of relying on Gaussian heatmap rendering (which bakes in the sigma
-  hyperparameter).
-- If Model C (DINOv3 + focal) already beats Model A, the backbone is the main driver.
-  If Model B beats C but C doesn't beat A, the OT loss is compensating for a weaker
-  feature representation — which would be surprising.
+- **UNet baseline (A) wins decisively.** F1=0.590 vs 0.137 and 0.083.
+- **Both DINOv3 models have very low recall** (~5-8%). They detect very few scales.
+- **A vs C** (same focal loss, different backbone): UNet >> DINOv3. The frozen ViT-B/16
+  features at 1/16 resolution are too coarse for fine-grained scale detection. Scales
+  are small (~10-20px) relative to ViT patches (16×16px), so individual scales fall
+  within or between patches and lack spatial resolution for precise localization.
+- **B vs C** (same backbone, different loss): OT beats focal on DINOv3 (0.137 vs 0.083),
+  suggesting OT loss helps, but not enough to overcome the weak backbone features.
+- **Conclusion**: For small-object point detection at this scale, a trainable CNN with
+  skip connections (UNet) significantly outperforms a frozen ViT backbone. The ViT's
+  coarse patch tokenization loses the spatial detail needed for precise localization.
+
+### Possible improvements (not pursued)
+
+- Fine-tune the DINOv3 encoder (unfreeze some layers) to adapt features to this domain
+- Use DINOv2/v3 at higher resolution or with smaller patch size (ViT-S/8)
+- Use DINOv3 features as auxiliary input to the UNet rather than replacing it
 
 ## Notes
 
-- The round-04 UNet F1=0.653 number is on "unseen images" which may or may not be
-  exactly the round-05 images. Need to verify by re-running prediction + evaluation.
 - DINOv3 requires `transformers>=5.3` and a HuggingFace license agreement.
 - First run will download ~350MB encoder weights; subsequent runs use cache.
+- The prior F1=0.653 from MEMORY.md was on a different eval split; the round-05
+  evaluation gives F1=0.590 for Model A.

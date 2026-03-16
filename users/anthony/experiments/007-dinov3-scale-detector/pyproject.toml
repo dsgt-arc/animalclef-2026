@@ -15,6 +15,7 @@ dependencies = [
     "numpy",
     "Pillow",
     "lizard-scales",
+    "segmentation-models-pytorch>=0.3",
 ]
 
 [project.scripts]
