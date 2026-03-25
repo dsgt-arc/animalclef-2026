@@ -1,0 +1,34 @@
+[project]
+name = "turtle-reid"
+version = "0.1.0"
+description = "Sea turtle re-identification for AnimalCLEF 2026"
+requires-python = ">=3.11"
+dependencies = [
+    "torch>=2.10,<2.11",
+    "torchvision",
+    "timm",
+    "transformers>=4.30",
+    "typer",
+    "tqdm",
+    "numpy",
+    "pandas",
+    "scikit-learn",
+    "pillow",
+]
+
+[project.scripts]
+turtle-reid = "turtle_reid.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/turtle_reid"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short"
+
+[tool.ruff]
+line-length = 100
