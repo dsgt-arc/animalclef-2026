@@ -127,6 +127,44 @@ def crop_tiles(
     return tiles
 
 
+def _pick_densest_tiles(
+    tiles: list[dict],
+    image_id: str,
+    detection_dir: Path,
+    target_width: int,
+    orig_w: int,
+    n: int,
+) -> list[dict]:
+    """Pick the N tiles with the highest detection density."""
+    import numpy as np
+
+    det_path = detection_dir / f"{image_id}.json"
+    if not det_path.exists():
+        return tiles[:n]
+
+    with open(det_path) as f:
+        det = json.load(f)
+    scales = det.get("scales", [])
+    if not scales:
+        return tiles[:n]
+
+    det_pts = np.array([[s["cx"], s["cy"]] for s in scales])
+
+    tile_counts = []
+    for tile in tiles:
+        x0, y0, x1, y1 = tile["x0"], tile["y0"], tile["x1"], tile["y1"]
+        in_tile = (
+            (det_pts[:, 0] >= x0)
+            & (det_pts[:, 0] < x1)
+            & (det_pts[:, 1] >= y0)
+            & (det_pts[:, 1] < y1)
+        )
+        tile_counts.append(in_tile.sum())
+
+    ranked = sorted(range(len(tiles)), key=lambda i: -tile_counts[i])
+    return [tiles[i] for i in ranked[:n]]
+
+
 def main():
     parser = argparse.ArgumentParser(description="Prepare annotation tiles")
     parser.add_argument(
@@ -153,6 +191,12 @@ def main():
         type=int,
         default=1500,
         help="Normalize images to this width before tiling (0 = no normalization)",
+    )
+    parser.add_argument(
+        "--tiles-per-image",
+        type=int,
+        default=0,
+        help="Keep only N densest tiles per image (0 = keep all)",
     )
     args = parser.parse_args()
 
@@ -187,6 +231,15 @@ def main():
             print(f"{image_id}: {orig_w}x{orig_h} -> {args.grid}x{args.grid} tiles")
 
         tiles = crop_tiles(image, image_id, args.grid, orig_w, orig_h)
+        if args.tiles_per_image > 0:
+            tiles = _pick_densest_tiles(
+                tiles,
+                image_id,
+                args.detection_dir,
+                args.target_width,
+                orig_w,
+                args.tiles_per_image,
+            )
         for tile in tiles:
             tile_img = tile.pop("tile_img")
             tile_path = tile_dir / tile["tile_name"]
