@@ -1,0 +1,35 @@
+hydra:
+  run:
+    dir: .
+  output_subdir: ${checkpoint_dir}
+
+defaults:
+  - base
+  - dataset: image
+  - model: magicpony
+
+dataset:
+  in_image_size: 256
+  out_image_size: 256
+  batch_size: 10
+  train_data_dir: null  # set via command line
+  val_data_dir: null
+  random_shuffle_samples_train: true
+  random_xflip_train: true
+  load_dino_feature: false  # no precomputed features for now
+  dino_feature_dim: 16
+
+model:
+  cfg_predictor_instance:
+    enable_articulation: false  # rigid turtle heads — no joints
+    cfg_deform:
+      deform_iter_range: [30000, inf]  # allow deformation earlier than default
+
+run_train: true
+run_test: false
+seed: 0
+gpu: 0
+num_iters: 50000  # smoke test — short run
+checkpoint_dir: results/magicpony/seaturtle
+resume: true
+logger_type: tensorboard
