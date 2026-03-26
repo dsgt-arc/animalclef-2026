@@ -106,16 +106,34 @@ MagicPony's smoke test (50K iters, 5214 images) showed:
 
 ## Key Design Decisions
 
-### 1. Fixed mesh: half-ellipsoid
+### 1. Fixed mesh: half-ellipsoid (upgradeable)
 
-A half-ellipsoid (front hemisphere of a stretched sphere) is sufficient because:
-- Loggerhead heads are roughly this shape
-- We only see the front ~180° arc (no photos from behind the head)
-- The exact geometry matters less than consistent UV mapping
-- Can upgrade to a sculpted mesh later without changing the pipeline
+Start with a half-ellipsoid, upgrade if needed. The key insight is that mesh
+fidelity affects UV **distortion** but not UV **consistency**. A slightly wrong
+mesh means scute patterns are warped in UV space, but the warp is the same
+across all images — so matching still works with warped patterns.
 
-Parameterized by 3 radii (width, height, depth). Start with (1, 1, 1.3) — slightly
-elongated in the beak direction.
+**Where an ellipsoid breaks down:**
+- The beak protrudes ~30% beyond where an ellipsoid ends
+- Pixels on the beak get projected to the wrong UV region (mixed with cheek)
+- Self-occlusion is wrong near the beak (mesh thinks it's visible when it's
+  hidden behind the beak in the real geometry)
+
+**Mesh progression (upgrade path without changing the pipeline):**
+
+| Level | Shape | Params | When to use |
+|-------|-------|--------|-------------|
+| 0 | Half-ellipsoid | 3 radii | Start here — test if UV textures are recognizable |
+| 1 | Ellipsoid + cone beak | 3 radii + cone angle/length | If beak area is a mess in UV |
+| 2 | Sculpted (Blender) | ~100 vertices | If fine detail matters |
+| 3 | 3D scan (online) | Full resolution | If a loggerhead scan exists |
+
+Start with Level 0. Inspect UV textures. If the scute patterns are
+recognizable and consistent across views of the same individual, the
+ellipsoid is good enough. If the beak region is garbled, upgrade to Level 1.
+
+Parameterized by 3 radii (width, height, depth). Start with (1.0, 0.8, 1.3) —
+wider than tall, elongated in the beak direction (matches the orientation grid).
 
 **UV parameterization**: cylindrical projection, same as experiment 002:
 ```
@@ -123,26 +141,84 @@ u = atan2(z, x) / pi  → [-1, 1] mapped to [0, 1]
 v = y / extent         → [-1, 1] mapped to [0, 1]
 ```
 
-### 2. Pose prediction: reuse MagicPony's architecture
+### 2. Pose prediction: warm-started multi-hypothesis
 
-MagicPony's pose head is well-designed for this problem:
+Keep MagicPony's multi-hypothesis architecture but warm-start with orientation
+labels. This gives us the proven mechanism with much faster convergence.
 
-- **Input**: DINO patch features + CLS token
-- **Architecture**: `encoder_dino_patch_key` — attends to patch features,
-  predicts camera parameters
+**MagicPony's approach** (what we ran):
+- 4 hypotheses over full 360° sphere, no prior
+- Takes thousands of iterations to resolve left/right ambiguity
+- Learns entirely from silhouette + RGB reconstruction
+
+**Our approach** — orientation-seeded hypotheses:
+- Orientation labels resolve coarse ambiguity (left vs right vs top)
+- 3-4 hypotheses explore within the ~40° range of each label bin
+- RGB round-trip loss picks the best and refines to sub-bin precision
+
+For a "left" image (label says azimuth ~90°):
+```
+Hypothesis 1: az=70°, el=-5°     (lower-left)
+Hypothesis 2: az=90°, el=5°      (center-left)
+Hypothesis 3: az=110°, el=-5°    (upper-left)
+→ render all 3, pick best reconstruction → refine
+```
+
+Search space is ~40° instead of 360°. Converges in minutes, not hours.
+
+**Architecture** (from MagicPony, ~150 lines):
+- **Input**: DINO-ViT-S/8 patch features + CLS token
 - **quadlookat representation**: predicts (look_at_point, camera_position)
   rather than Euler angles. More stable for optimization.
-- **4 hypotheses**: predicts 4 candidate poses per image, picks the one that
-  best reconstructs the input. Handles the left/right ambiguity.
-- **Learned pose probabilities**: starts uniform, converges to peaky distribution
-  after `best_pose_start_iter`
+- **Hypothesis selection**: render each, pick lowest reconstruction error
+- **Initialization**: seed hypothesis centers from orientation label mapping
 
 We extract `cfg_pose` and the pose prediction code from
-`InstancePredictorBase.py` — roughly 150 lines.
+`InstancePredictorBase.py`.
 
-### 3. Training losses
+### 3. Orientation labels as pose supervision
 
-**Loss 1: RGB reconstruction (primary)**
+The dataset provides 7 orientation labels per image. These form a coarse
+2D grid over (azimuth, elevation):
+
+```
+              top (10%)
+             / | \
+   topleft  /  |  \  topright
+   (16%)   /   |   \  (18%)
+          /    |    \
+   left ---- front ---- right
+   (30%)    (1.4%)     (25%)
+
+          down (0.4%)
+```
+
+Approximate mapping to continuous angles:
+
+| Label | Azimuth | Elevation | Count | % |
+|-------|---------|-----------|-------|---|
+| left | 90° | 0° | 2,552 | 30% |
+| right | 270° | 0° | 2,144 | 25% |
+| topleft | 90° | 30° | 1,354 | 16% |
+| topright | 270° | 30° | 1,490 | 18% |
+| top | 180° | 60° | 834 | 10% |
+| front | 180° | 0° | 118 | 1.4% |
+| down | 180° | -30° | 34 | 0.4% |
+
+These are approximate — "left" could be 60°–120°. But they're enough to
+bootstrap pose estimation before self-supervised refinement.
+
+### 4. Training losses (two-phase)
+
+**Phase 1: Supervised pose bootstrap (fast, minutes)**
+
+- Orientation cross-entropy: predicted (azimuth, elevation) → 7-class label
+- Gets the pose network into the right ballpark
+- Can also regress directly to the approximate angles above
+
+**Phase 2: Self-supervised refinement (hours)**
+
+**Loss A: RGB round-trip reconstruction (primary)**
 For each pose hypothesis:
 1. Rasterize fixed mesh at predicted pose → UV coordinates per pixel
 2. Build UV texture by sampling input image at visible mesh pixels
@@ -150,19 +226,21 @@ For each pose hypothesis:
 4. L1 loss: predicted image vs input image
 
 This is a round-trip: image → UV → image. If the pose is wrong, the
-round-trip image won't match. This is similar to MagicPony's RGB loss but
-with a fixed mesh instead of a learned one.
+round-trip image won't match. The orientation labels got us close,
+now the reconstruction loss refines the continuous pose.
 
-**Loss 2: Orientation classification (auxiliary)**
-Predicted azimuth → 7-class cross-entropy against orientation labels.
-Coarse but provides direct pose supervision to bootstrap training.
-
-**Loss 3: Texture consistency (later)**
+**Loss B: Texture consistency (identity-supervised)**
 For pairs of images from the same identity:
 - Project both to UV → two UV textures
 - L1 loss on overlapping regions
 This requires identity labels (available for train set). Stronger signal
 than RGB reconstruction alone.
+
+**Loss C: Orientation classification (retained as regularizer)**
+Keep the 7-class loss as a weak regularizer during phase 2 to prevent
+the pose network from drifting too far from reasonable viewpoints.
+
+### 5. What we DON'T need
 
 ### 4. What we DON'T need
 
