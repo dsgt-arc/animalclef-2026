@@ -21,9 +21,20 @@ dataset:
 
 model:
   cfg_predictor_instance:
-    enable_articulation: false  # rigid turtle heads — no joints
+    # Can't fully disable articulation (3DAnimals DDP bug references netArticulation
+    # even when disabled). Instead: enable it but remove all bones (bird config pattern).
+    cfg_articulation:
+      num_body_bones: 4  # minimum for the network to initialize
+      num_legs: 0
+      num_leg_bones: 0
+      static_root_bones: true
+      max_arti_angle: 0  # zero rotation — effectively rigid
+      articulation_iter_range: [999999, inf]  # never activates
     cfg_deform:
       deform_iter_range: [30000, inf]  # allow deformation earlier than default
+
+log_val: false  # no separate val set for now
+save_train_result_freq: 999999  # disable — crashes with articulation params=None
 
 run_train: true
 run_test: false
@@ -31,5 +42,7 @@ seed: 0
 gpu: 0
 num_iters: 50000  # smoke test — short run
 checkpoint_dir: results/magicpony/seaturtle
+save_checkpoint_freq: 1000  # default is 5000, save more often for smoke test
+keep_num_checkpoint: 5
 resume: true
 logger_type: tensorboard

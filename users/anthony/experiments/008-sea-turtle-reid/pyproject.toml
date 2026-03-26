@@ -14,7 +14,23 @@ dependencies = [
     "pandas",
     "scikit-learn",
     "pillow",
+    "hydra-core",
+    "omegaconf",
+    "accelerate",
+    "einops",
+    "imageio",
+    "opencv-python",
+    "scipy",
+    "wandb",
+    "matplotlib",
+    "pyyaml",
+    "trimesh",
+    "glfw",
+    "xatlas",
+    "tensorboard",
 ]
+# Note: nvdiffrast and pytorch3d must be installed separately from source
+# (CUDA compilation required). See jobs/run-train.sbatch.
 
 [project.scripts]
 turtle-reid = "turtle_reid.cli:main"
