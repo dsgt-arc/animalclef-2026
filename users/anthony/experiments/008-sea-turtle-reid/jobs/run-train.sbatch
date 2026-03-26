@@ -24,15 +24,11 @@ VENV="$HOME/scratch/animalclef-2026/.venv-turtle-reid"
 mkdir -p "$EXP_DIR/logs"
 
 # Symlink config + data into 3DAnimals tree
-ln -sf "$EXP_DIR/config/train_magicpony_seaturtle.yaml" \
-    "$FAUNA_ROOT/config/train_magicpony_seaturtle.yaml" 2>/dev/null || true
-
+# Use ln -sfn: -n treats existing symlink-to-dir as a file, not a dir to descend into
 mkdir -p "$FAUNA_ROOT/data/magicpony/seaturtle"
-# Remove symlink without following it (rm on the link itself, not the target)
-if [ -L "$FAUNA_ROOT/data/magicpony/seaturtle/train" ]; then
-    unlink "$FAUNA_ROOT/data/magicpony/seaturtle/train"
-fi
-ln -s "$EXP_DIR/artifacts/magicpony-data/train" \
+ln -sfn "$EXP_DIR/config/train_magicpony_seaturtle.yaml" \
+    "$FAUNA_ROOT/config/train_magicpony_seaturtle.yaml"
+ln -sfn "$EXP_DIR/artifacts/magicpony-data/train" \
     "$FAUNA_ROOT/data/magicpony/seaturtle/train"
 
 # Ensure tets data exists
