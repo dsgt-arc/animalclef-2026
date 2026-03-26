@@ -1,6 +1,6 @@
 # Design: Fixed Mesh + Learned Pose Pipeline
 
-**Status**: design
+**Status**: design (revised after review)
 **Created**: 2026-03-26
 **Author**: anthony
 
@@ -26,7 +26,7 @@ MagicPony's smoke test (50K iters, 5214 images) showed:
 | Component | MagicPony | Our Pipeline | Reuse? |
 |-----------|-----------|-------------|--------|
 | DINO-ViT-S/8 encoder (frozen) | Image features for all heads | Same | Yes |
-| Pose prediction MLP | quadlookat, 4 hypotheses | Same architecture | Yes |
+| Pose prediction MLP | quadlookat, 4 hypotheses | Same architecture, warm-started | Yes |
 | nvdiffrast rendering | Differentiable rasterization | For texture projection | Yes |
 | DMTet shape network | Learned SDF → mesh | **Replace with fixed mesh** | No |
 | Instance deformation | Per-image vertex displacement | **Drop** (fixed mesh) | No |
@@ -40,53 +40,47 @@ MagicPony's smoke test (50K iters, 5214 images) showed:
 ┌─────────────────────────────────────────────────────────────────┐
 │                        TRAINING                                 │
 │                                                                 │
-│  ┌──────────┐   DINO-ViT-S/8    ┌─────────────┐               │
-│  │ head crop│──(frozen)────────▶│ patch feats  │               │
-│  │ 256×256  │                   │ + CLS token  │               │
-│  └──────────┘                   └──────┬───────┘               │
-│                                        │                        │
-│                               ┌────────▼────────┐              │
-│                               │  Pose MLP        │              │
-│                               │  (from MagicPony)│              │
-│                               │                  │              │
-│                               │  4 hypotheses:   │              │
-│                               │  each predicts   │              │
-│                               │  (R, t) camera   │              │
-│                               └────────┬─────────┘              │
-│                                        │                        │
-│                    ┌───────────────────┐│┌───────────────────┐   │
-│                    │  Fixed half-      │││  Input image      │   │
-│                    │  ellipsoid mesh   │││  (real pixels)    │   │
-│                    │  + cylindrical UV │││                   │   │
-│                    └────────┬──────────┘│└────────┬──────────┘   │
-│                             │           │         │              │
-│                    ┌────────▼───────────▼─────────▼──────────┐   │
-│                    │  nvdiffrast: rasterize mesh at each     │   │
-│                    │  hypothesis pose → per-pixel UV coords  │   │
-│                    │  → sample input image at visible pixels │   │
-│                    │  → UV texture map per hypothesis        │   │
-│                    └────────────────────┬────────────────────┘   │
-│                                        │                        │
-│                              ┌─────────▼──────────┐             │
-│                              │  Training losses:   │             │
-│                              │                     │             │
-│                              │  1. RGB recon loss: │             │
-│                              │     render UV tex   │             │
-│                              │     back to image   │             │
-│                              │     space, compare   │             │
-│                              │     to input         │             │
-│                              │                     │             │
-│                              │  2. Texture         │             │
-│                              │     consistency:    │             │
-│                              │     same identity,  │             │
-│                              │     different view  │             │
-│                              │     → similar UV    │             │
-│                              │                     │             │
-│                              │  3. Orientation     │             │
-│                              │     classification: │             │
-│                              │     predicted pose  │             │
-│                              │     → 7-class label │             │
-│                              └─────────────────────┘             │
+│  ┌──────────────┐   DINO-ViT-S/8    ┌─────────────┐           │
+│  │ head crop    │──(frozen)────────▶│ patch feats  │           │
+│  │ 256×256      │                   │ + CLS token  │           │
+│  └──────┬───────┘                   └──────┬───────┘           │
+│         │                                  │                    │
+│         │                         ┌────────▼────────┐          │
+│         │                         │  Pose MLP        │          │
+│         │                         │  3-4 hypotheses  │          │
+│         │                         │  warm-started    │          │
+│         │                         │  from orientation│          │
+│         │                         │  label bin       │          │
+│         │                         └────────┬─────────┘          │
+│         │                                  │                    │
+│         │  ┌───────────────────┐           │                    │
+│         │  │  Fixed mesh       │           │                    │
+│         │  │  + cylindrical UV │           │                    │
+│         │  └────────┬──────────┘           │                    │
+│         │           │                      │                    │
+│  ┌──────▼───────────▼──────────────────────▼──────────┐        │
+│  │  For each hypothesis:                               │        │
+│  │  nvdiffrast rasterize → per-pixel UV coords         │        │
+│  │  → sample input image → UV texture map              │        │
+│  └──────────────────────┬─────────────────────────────┘        │
+│                         │                                       │
+│              ┌──────────▼───────────────┐                      │
+│              │  Training losses:         │                      │
+│              │                           │                      │
+│              │  PRIMARY:                 │                      │
+│              │  Texture consistency —    │                      │
+│              │  same identity, diff view │                      │
+│              │  → UV textures should     │                      │
+│              │  match in overlap regions │                      │
+│              │                           │                      │
+│              │  BOOTSTRAP:               │                      │
+│              │  Orientation classif. —   │                      │
+│              │  predicted pose → 7-class │                      │
+│              │                           │                      │
+│              │  REGULARIZER:             │                      │
+│              │  Pose smoothness —        │                      │
+│              │  stay near label bin      │                      │
+│              └───────────────────────────┘                      │
 │                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 
@@ -97,9 +91,9 @@ MagicPony's smoke test (50K iters, 5214 images) showed:
 │           → rasterize fixed mesh at predicted pose              │
 │           → project image pixels onto UV                        │
 │           → canonical UV texture map (256×256)                  │
+│           + visibility mask (which UV regions have data)        │
 │                                                                 │
-│  Two UV maps of same individual from different views            │
-│  should show the same scute pattern                             │
+│  Compare UV textures only in overlapping visible regions        │
 │                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -108,32 +102,30 @@ MagicPony's smoke test (50K iters, 5214 images) showed:
 
 ### 1. Fixed mesh: half-ellipsoid (upgradeable)
 
-Start with a half-ellipsoid, upgrade if needed. The key insight is that mesh
-fidelity affects UV **distortion** but not UV **consistency**. A slightly wrong
-mesh means scute patterns are warped in UV space, but the warp is the same
-across all images — so matching still works with warped patterns.
+Start with a half-ellipsoid, upgrade if needed.
+
+**Important caveat**: mesh error and pose error interact multiplicatively. A
+slightly wrong mesh with perfect pose gives consistent UV distortion. But a
+slightly wrong mesh with imperfect pose gives inconsistent distortion across
+views. We need pose to be good enough that this interaction is small.
 
 **Where an ellipsoid breaks down:**
 - The beak protrudes ~30% beyond where an ellipsoid ends
 - Pixels on the beak get projected to the wrong UV region (mixed with cheek)
-- Self-occlusion is wrong near the beak (mesh thinks it's visible when it's
-  hidden behind the beak in the real geometry)
+- Self-occlusion is wrong near the beak
+- Fold-overs: two real surface points may map to the same UV coordinate
 
 **Mesh progression (upgrade path without changing the pipeline):**
 
 | Level | Shape | Params | When to use |
 |-------|-------|--------|-------------|
-| 0 | Half-ellipsoid | 3 radii | Start here — test if UV textures are recognizable |
+| 0 | Half-ellipsoid | 3 radii | Start here — validate with manual projection test |
 | 1 | Ellipsoid + cone beak | 3 radii + cone angle/length | If beak area is a mess in UV |
 | 2 | Sculpted (Blender) | ~100 vertices | If fine detail matters |
 | 3 | 3D scan (online) | Full resolution | If a loggerhead scan exists |
 
-Start with Level 0. Inspect UV textures. If the scute patterns are
-recognizable and consistent across views of the same individual, the
-ellipsoid is good enough. If the beak region is garbled, upgrade to Level 1.
-
 Parameterized by 3 radii (width, height, depth). Start with (1.0, 0.8, 1.3) —
-wider than tall, elongated in the beak direction (matches the orientation grid).
+wider than tall, elongated in the beak direction.
 
 **UV parameterization**: cylindrical projection, same as experiment 002:
 ```
@@ -154,27 +146,29 @@ labels. This gives us the proven mechanism with much faster convergence.
 **Our approach** — orientation-seeded hypotheses:
 - Orientation labels resolve coarse ambiguity (left vs right vs top)
 - 3-4 hypotheses explore within the ~40° range of each label bin
-- RGB round-trip loss picks the best and refines to sub-bin precision
+- Texture consistency loss picks the best and refines to sub-bin precision
 
 For a "left" image (label says azimuth ~90°):
 ```
 Hypothesis 1: az=70°, el=-5°     (lower-left)
 Hypothesis 2: az=90°, el=5°      (center-left)
 Hypothesis 3: az=110°, el=-5°    (upper-left)
-→ render all 3, pick best reconstruction → refine
+→ render all 3, score by texture consistency with other views → refine
 ```
 
 Search space is ~40° instead of 360°. Converges in minutes, not hours.
+
+**Pose parameterization must include roll (in-plane rotation).**
+Underwater photography has arbitrary camera roll. A "left" view rotated 30°
+clockwise would misalign UV textures vertically without roll correction.
+Parameterize as (azimuth, elevation, roll) — 3 DoF.
 
 **Architecture** (from MagicPony, ~150 lines):
 - **Input**: DINO-ViT-S/8 patch features + CLS token
 - **quadlookat representation**: predicts (look_at_point, camera_position)
   rather than Euler angles. More stable for optimization.
-- **Hypothesis selection**: render each, pick lowest reconstruction error
+- **Hypothesis selection**: score by texture consistency, not RGB round-trip
 - **Initialization**: seed hypothesis centers from orientation label mapping
-
-We extract `cfg_pose` and the pose prediction code from
-`InstancePredictorBase.py`.
 
 ### 3. Orientation labels as pose supervision
 
@@ -205,64 +199,93 @@ Approximate mapping to continuous angles:
 | front | 180° | 0° | 118 | 1.4% |
 | down | 180° | -30° | 34 | 0.4% |
 
-These are approximate — "left" could be 60°–120°. But they're enough to
-bootstrap pose estimation before self-supervised refinement.
+These are approximate — "left" could be 60°–120° (std ~20-25°). The
+hypothesis mechanism explores within each bin.
 
-### 4. Training losses (two-phase)
+**Note**: "front" and "down" have almost no data (118 and 34 images). The
+pose network will be poorly calibrated for these. Consider merging "down"
+into "front" or excluding these orientations.
+
+### 4. Training losses
+
+**Why NOT RGB round-trip loss**: For a fixed mesh with correct pose, the
+round-trip (image → UV → re-render from same pose) is **identically zero**.
+Every pixel writes to a UV location and reads back from the same one. This
+loss only signals whether the mesh covers the right image region — it's a
+weak pose visibility signal, not a texture quality signal. We do not use it.
 
 **Phase 1: Supervised pose bootstrap (fast, minutes)**
 
-- Orientation cross-entropy: predicted (azimuth, elevation) → 7-class label
-- Gets the pose network into the right ballpark
-- Can also regress directly to the approximate angles above
+- Orientation classification: DINO features → 7-class cross-entropy
+- Gets the pose network into the right ~40° bin
+- Can also regress to approximate (azimuth, elevation) angles
 
-**Phase 2: Self-supervised refinement (hours)**
+**Phase 2: Self-supervised pose refinement via texture consistency (hours)**
 
-**Loss A: RGB round-trip reconstruction (primary)**
-For each pose hypothesis:
-1. Rasterize fixed mesh at predicted pose → UV coordinates per pixel
-2. Build UV texture by sampling input image at visible mesh pixels
-3. Re-render the UV texture back from the same pose → predicted image
-4. L1 loss: predicted image vs input image
+**Primary loss: Texture consistency (identity-supervised)**
+For pairs of images from the same identity with different orientations:
+1. Project both to UV → two UV textures + two visibility masks
+2. Compute overlap mask (UV regions visible in both views)
+3. L1 loss on overlapping regions only
+4. If overlap < threshold, skip this pair (e.g., left vs right have no overlap)
 
-This is a round-trip: image → UV → image. If the pose is wrong, the
-round-trip image won't match. The orientation labels got us close,
-now the reconstruction loss refines the continuous pose.
+This is the **only loss that refines pose beyond the orientation bins**.
+It requires identity labels (available for train set, 438 identities).
 
-**Loss B: Texture consistency (identity-supervised)**
-For pairs of images from the same identity:
-- Project both to UV → two UV textures
-- L1 loss on overlapping regions
-This requires identity labels (available for train set). Stronger signal
-than RGB reconstruction alone.
+**Auxiliary: Orientation classification (retained as regularizer)**
+Keep the 7-class loss with low weight to prevent pose drift.
 
-**Loss C: Orientation classification (retained as regularizer)**
-Keep the 7-class loss as a weak regularizer during phase 2 to prevent
-the pose network from drifting too far from reasonable viewpoints.
+**Hypothesis selection**: Score each hypothesis by its texture consistency
+with other views of the same identity, not by RGB round-trip.
 
-### 5. What we DON'T need
+### 5. Known limitations
 
-### 4. What we DON'T need
+**Left/right non-overlap**: Left-facing and right-facing views of the same
+turtle show entirely different surface regions. The UV textures have zero
+overlapping content. This means:
+- 3D doesn't help for cross-side matching (55% of image pairs)
+- For cross-side pairs, fall back to 2D embedding (DINO/ArcFace)
+- 3D helps for same-side pairs at different angles (e.g., left vs topleft)
+
+**In-plane rotation**: Addressed by adding roll to pose parameterization.
+
+**Background contamination**: No SAM masks in this pipeline. Pixels near
+crop edges may include water/sand. Consider: (a) mask edges based on mesh
+silhouette, or (b) soft weighting that downweights pixels near image borders.
+
+**Lighting variation**: Different images have different underwater illumination.
+Apply CLAHE or histogram normalization to UV textures before comparison.
+
+**Small images**: ~33% of images are <128px. UV textures from these will be
+blurry. Weight them lower in multi-view fusion, or exclude from texture
+consistency pairs.
+
+**Test set inference**: Test images have no identity labels and no paired views.
+Each test image produces a single UV texture from a single predicted pose.
+No multi-view fusion possible. Re-ID is purely single-view UV comparison.
+
+### 6. What we DON'T need
 
 - Silhouette/mask loss — no shape to learn
 - SDF regularization — no SDF
 - Deformation network — fixed mesh
 - Articulation — rigid
 - Texture MLP — direct pixel projection
-- SAM masks — not needed for fixed mesh pipeline
+- SAM masks — not needed (but edge masking may help)
+- RGB round-trip loss — degenerate for fixed mesh
 
 ## Components to build
 
 | File | Lines | Source | Description |
 |------|-------|--------|-------------|
-| `mesh.py` | ~50 | New | Half-ellipsoid mesh + cylindrical UV |
+| `mesh.py` | ~60 | New | Half-ellipsoid mesh + cylindrical UV |
 | `pose.py` | ~200 | Extract from MagicPony `InstancePredictorBase` | DINO encoder + pose MLP + quadlookat + hypothesis selection |
-| `project.py` | ~150 | New, uses nvdiffrast | Rasterize mesh → UV coords → sample image → UV texture |
-| `train.py` | ~200 | New | Training loop: RGB recon + orientation loss |
-| `match.py` | ~80 | New | Compare UV textures for re-ID |
+| `project.py` | ~150 | New, uses nvdiffrast | Rasterize mesh → UV coords → sample image → UV texture + visibility mask |
+| `train.py` | ~250 | New | Two-phase training: orientation bootstrap + texture consistency |
+| `match.py` | ~100 | New | Compare UV textures with visibility-masked overlap + 2D fallback |
 | `cli.py` | ~100 | Extend existing | Commands: train-pose, project, match, evaluate |
 
-**Total: ~780 lines of new code** (vs MagicPony's ~5800 lines)
+**Total: ~860 lines of new code**
 
 ## What we reuse from vendor/3DAnimals (via sys.path)
 
@@ -271,32 +294,33 @@ the pose network from drifting too far from reasonable viewpoints.
 - `model.render.mesh.Mesh` — mesh data structure
 - `model.render.util` — camera projection utilities
 
-We do NOT need to run MagicPony's training loop, Trainer, datasets, or
-Hydra config. Our own training script is simpler.
-
 ## Validation checkpoints
 
-1. **Mesh + UV works**: create half-ellipsoid, visualize UV parameterization,
-   manually project a test image at a hand-chosen pose → does the UV texture
-   show scute pattern?
+1. **Manual projection test (no training needed)**: Pick 5 images with known
+   orientations, set camera pose from the label mapping, project onto the
+   ellipsoid, render the UV map. Do the scute patterns appear? **This is the
+   go/no-go gate for the whole approach.**
 
-2. **Pose regression works**: train on orientation labels, predict pose for
+2. **Pose regression works**: train on orientation labels, predict for
    held-out images → does predicted azimuth match the label?
 
-3. **Round-trip reconstruction works**: image → UV → re-render → does the
-   re-rendered image look like the input?
+3. **UV consistency across views**: same turtle, same-side views (e.g.,
+   left + topleft) → do UV textures show the same scutes in the same position?
 
-4. **UV consistency across views**: same turtle, different views → do the UV
-   textures show the same scute pattern in the same UV location?
+4. **Re-ID improvement**: UV matching ARI > WildFusion baseline (0.206)?
 
-5. **Re-ID improvement**: UV matching ARI > WildFusion baseline (0.206)?
+5. **Comparison**: Does this beat ArcFace trained directly on crops? If not,
+   the 3D detour isn't justified.
 
 ## Risk assessment
 
 | Risk | Likelihood | Impact | Mitigation |
 |------|-----------|--------|------------|
-| Pose estimation too coarse | Medium | High | Start with orientation labels, upgrade to self-supervised |
-| Ellipsoid too simple | Low | Medium | The scute patterns are on a roughly convex surface |
-| UV texture too noisy | Medium | Medium | Multi-view fusion for train identities |
-| Doesn't beat 2D baseline | Medium | High | UV embeddings should capture pattern, not just global appearance |
-| Occlusion at crop edges | High | Low | Visibility masks in UV space, compare only overlapping regions |
+| Pose estimation too coarse | Medium | High | Warm-start from labels, refine with texture consistency |
+| Ellipsoid too simple | Low-Medium | Medium | Upgrade path; validate with manual projection first |
+| Left/right non-overlap | Certain | Medium | 2D fallback for cross-side matching |
+| UV texture too noisy | Medium | Medium | CLAHE normalization, multi-view fusion for train set |
+| Doesn't beat 2D baseline | Medium | High | Run ArcFace baseline first to set the bar |
+| In-plane rotation | High | Medium | Include roll in pose parameterization |
+| Background contamination | Medium | Low | Edge masking or soft border weighting |
+| Small images (< 128px) | High | Low | Weight lower in matching, exclude from consistency pairs |
