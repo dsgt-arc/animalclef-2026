@@ -30,6 +30,7 @@ TEST_DIR = Path(
     "~/scratch/animalclef-2026/data/animal-clef-2026/images/SeaTurtleID2022/test"
 ).expanduser()
 TARGET_SIZE = 256
+CONTENT_SIZE = 170  # image content fits in 170×170 (padded images for silhouette signal)
 
 
 def generate_sam_mask(image: np.ndarray, predictor, sam_transform) -> np.ndarray:
@@ -55,31 +56,36 @@ def generate_sam_mask(image: np.ndarray, predictor, sam_transform) -> np.ndarray
     return (mask * 255).astype(np.uint8)
 
 
-def resize_and_pad(image: Image.Image, target: int) -> Image.Image:
-    """Resize preserving aspect ratio, then center-pad to square."""
+def resize_and_pad(
+    image: Image.Image, content_size: int, target_size: int
+) -> tuple[Image.Image, int, int, int, int]:
+    """Resize to fit in content_size, then center-pad to target_size.
+
+    Returns (padded_image, x_offset, y_offset, resized_w, resized_h).
+    The offsets define where the real content sits within the padded image.
+    """
     w, h = image.size
-    scale = target / max(w, h)
+    scale = content_size / max(w, h)
     new_w, new_h = int(w * scale), int(h * scale)
     image = image.resize((new_w, new_h), Image.BILINEAR)
 
-    # Center-pad to target x target
-    padded = Image.new(image.mode, (target, target), 0)
-    x_off = (target - new_w) // 2
-    y_off = (target - new_h) // 2
+    padded = Image.new(image.mode, (target_size, target_size), 0)
+    x_off = (target_size - new_w) // 2
+    y_off = (target_size - new_h) // 2
     padded.paste(image, (x_off, y_off))
-    return padded
+    return padded, x_off, y_off, new_w, new_h
 
 
-def resize_and_pad_mask(mask: Image.Image, target: int) -> Image.Image:
+def resize_and_pad_mask(mask: Image.Image, content_size: int, target_size: int) -> Image.Image:
     """Same as resize_and_pad but with NEAREST interpolation for masks."""
     w, h = mask.size
-    scale = target / max(w, h)
+    scale = content_size / max(w, h)
     new_w, new_h = int(w * scale), int(h * scale)
     mask = mask.resize((new_w, new_h), Image.NEAREST)
 
-    padded = Image.new("L", (target, target), 0)
-    x_off = (target - new_w) // 2
-    y_off = (target - new_h) // 2
+    padded = Image.new("L", (target_size, target_size), 0)
+    x_off = (target_size - new_w) // 2
+    y_off = (target_size - new_h) // 2
     padded.paste(mask, (x_off, y_off))
     return padded
 
@@ -162,20 +168,22 @@ def process_split(
 
         mask_pil = Image.fromarray(mask_np, mode="L")
 
-        # Resize + pad to TARGET_SIZE
-        rgb_resized = resize_and_pad(img, TARGET_SIZE)
-        mask_resized = resize_and_pad_mask(mask_pil, TARGET_SIZE)
+        # Resize + pad: content fits in CONTENT_SIZE, padded to TARGET_SIZE
+        rgb_resized, x_off, y_off, new_w, new_h = resize_and_pad(img, CONTENT_SIZE, TARGET_SIZE)
+        mask_resized = resize_and_pad_mask(mask_pil, CONTENT_SIZE, TARGET_SIZE)
 
         # Save
         rgb_resized.save(sample_dir / "rgb.png")
         mask_resized.save(sample_dir / "mask.png")
 
         # Metadata (MagicPony ImageDataset format)
+        # crop_box_xyxy tells get_valid_mask where the real content is
+        # within the padded TARGET_SIZE×TARGET_SIZE canvas
         metadata = {
             "clip_frame_id": sample_name,
-            "crop_box_xyxy": [0, 0, orig_w, orig_h],
-            "video_frame_height": orig_h,
-            "video_frame_width": orig_w,
+            "crop_box_xyxy": [x_off, y_off, x_off + new_w, y_off + new_h],
+            "video_frame_height": TARGET_SIZE,
+            "video_frame_width": TARGET_SIZE,
             "video_frame_id": 0,
             # Extra fields for our use
             "identity": identity,
