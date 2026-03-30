@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=gf-sharpness
-#SBATCH --account=paceship-dsgt_clef2026
+#SBATCH --account=paceship-clef2026_animalclef
 #SBATCH -N1 -n1 --cpus-per-task=6 --mem-per-cpu=5G
 #SBATCH --gres=gpu:rtx_6000:1
 #SBATCH -p gpu-rtx6000

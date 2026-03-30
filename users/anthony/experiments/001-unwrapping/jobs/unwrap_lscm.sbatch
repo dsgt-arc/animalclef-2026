@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=001-lscm
-#SBATCH --account=paceship-dsgt_clef2026
+#SBATCH --account=paceship-clef2026_animalclef
 #SBATCH -N1 -n1 --cpus-per-task=8 --mem-per-cpu=8G
 #SBATCH -t60 -qembers
 #SBATCH --array=0-9

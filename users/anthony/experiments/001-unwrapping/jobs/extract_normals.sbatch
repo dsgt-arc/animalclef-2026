@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=001-normals
-#SBATCH --account=paceship-dsgt_clef2026
+#SBATCH --account=paceship-clef2026_animalclef
 #SBATCH -N1 -n1 --cpus-per-task=8 --mem-per-cpu=4G
 #SBATCH --gres=gpu:1
 #SBATCH -t120 -qembers

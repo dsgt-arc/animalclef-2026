@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=001-eval-reid
-#SBATCH --account=paceship-dsgt_clef2026
+#SBATCH --account=paceship-clef2026_animalclef
 #SBATCH -N1 -n1 --cpus-per-task=4 --mem-per-cpu=8G
 #SBATCH --gres=gpu:1
 #SBATCH -t360 -qinferno

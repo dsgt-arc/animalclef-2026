@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=lynx-phase2
-#SBATCH --account=paceship-dsgt_clef2026
+#SBATCH --account=paceship-clef2026_animalclef
 #SBATCH -N1 -n1 --cpus-per-task=8 --mem-per-cpu=4G
 #SBATCH -p inferno
 #SBATCH -t120

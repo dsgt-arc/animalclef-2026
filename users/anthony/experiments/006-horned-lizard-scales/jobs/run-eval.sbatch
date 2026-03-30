@@ -10,7 +10,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH -p gpu-rtx6000
 #SBATCH -q inferno
-#SBATCH --account=paceship-dsgt_clef2026
+#SBATCH --account=paceship-clef2026_animalclef
 
 set -euo pipefail
 

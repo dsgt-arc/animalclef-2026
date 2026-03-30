@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=dl-czechlynx
-#SBATCH --account=paceship-dsgt_clef2026
+#SBATCH --account=paceship-clef2026_animalclef
 #SBATCH -N1 -n1 --cpus-per-task=4 --mem-per-cpu=12G
 #SBATCH -p inferno
 #SBATCH -t60
