@@ -215,4 +215,12 @@ vendor/kaggle/
 **/artifacts/*.err
 **/artifacts/*.out
 artifacts/
+
+# SLURM job logs (ephemeral, per-experiment)
+**/logs/*.out
+**/logs/*.err
+
+# NFS lock files
+.nfs*
+
 .vscode
