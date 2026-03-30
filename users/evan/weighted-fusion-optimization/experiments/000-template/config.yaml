@@ -59,6 +59,7 @@ preprocessing:
   black_threshold: 8
   black_padding: 0
   # YOLO segmentation settings
+  sam3_model_id: "facebook/sam3"
   seg_weights: null
   seg_imgsz: 640
   seg_conf: 0.25
@@ -67,7 +68,19 @@ preprocessing:
   seg_background_value: 0
   seg_crop_margin_frac: 0.08
   seg_min_mask_area_ratio: 0.0005
-  # SAM3 uses a fixed profile from experiments/salamander-seg/01-masks.
+  # Optional metadata-driven orientation canonicalization. This is intended for
+  # species like SalamanderID2025 where coarse view labels can be normalized
+  # into a shared frame before segmentation, embedding, and local matching.
+  orientation:
+    enabled: false
+    datasets: ["SalamanderID2025"]
+    strategy: "metadata_label_rotation"
+    canonical_target: "top"
+    apply_to_global: true
+    apply_to_local: true
+    fallback_mode: "passthrough"
+  # SAM3 uses dataset-aware prompt defaults for supported datasets. Extend
+  # src/animalclef_pipeline/preprocess/segment.py if a new species needs one.
 
 global:
   primary_model: "miewid-msv3"
@@ -98,7 +111,11 @@ local:
     enabled: false
     low_threshold: 0.15
     high_threshold: 0.85
+  # Supported wildlife-tools channels:
+  # wt_superpoint_lg | wt_aliked_lg | wt_disk_lg | wt_sift_lg | wt_loftr
   wildlife_tools_channels: ["wt_superpoint_lg", "wt_aliked_lg", "wt_disk_lg"]
+  # Supported Kornia channels:
+  # kornia_keynet_adalam | kornia_keynet_smnn | kornia_disk_adalam | kornia_disk_smnn | kornia_disk_lg
   kornia_channels: ["kornia_keynet_adalam", "kornia_disk_adalam"]
   enable_loftr: false
   local_resize_long_edge: 512
@@ -106,7 +123,32 @@ local:
   kornia_max_kp: 2048
   pair_batch_size: 256
   pair_num_workers: 4
+  # Kornia-specific matcher tuning surface. These knobs do not affect wildlife-tools channels.
+  kornia:
+    lightglue_depth_confidence: 0.95
+    lightglue_width_confidence: 0.99
+    lightglue_filter_threshold: 0.10
+    lightglue_flash: true
+    lightglue_mp: false
+    lightglue_n_layers: null
+    lightglue_compile: false
+    lightglue_compile_mode: "reduce-overhead"
+    lightglue_compile_static_lengths: [256, 512, 768, 1024, 1280, 1536]
+    smnn_threshold: 0.95
+    adalam_area_ratio: 100.0
+    adalam_search_expansion: 4
+    adalam_ransac_iters: 128
+    adalam_min_inliers: 6
+    adalam_min_confidence: 200
+    adalam_orientation_difference_threshold: 30.0
+    adalam_scale_rate_threshold: 1.5
+    adalam_detected_scale_rate_threshold: 5.0
+    adalam_refit: true
+    adalam_force_seed_mnn: true
   count_thresholds: [0.3, 0.5, 0.7]
+  # Optional wildlife-tools confidence summaries emitted alongside count thresholds.
+  # Supported: sum_confidence | mean_confidence
+  confidence_features: []
   match_score_mode: "matches"
   # Salamander-only spot matching/geometry extension.
   # Disabled by default; enable for SalamanderID2025 runs.
@@ -140,13 +182,17 @@ local:
     run_spot_masked_kornia: true
 
 calibration:
+  # Options: isotonic | isotonic_pchip | platt | none
   method: "isotonic"
   positive_pairs_per_id: 8
   hard_negative_ratio: 0.65
   min_pairs_per_channel: 50
 
 fusion:
-  method: "powell_linear"
+  # Canonical weighted linear fusion path. Legacy alias: "powell_linear".
+  method: "linear"
+  # Options when fusion.method=linear: powell | random_dirichlet | differential_evolution
+  optimizer: "powell"
   # When calibration is disabled, normalize raw local channel scores before fusion.
   # Options: none | minmax | rank
   uncalibrated_local_normalization: "none"
@@ -157,6 +203,10 @@ fusion:
   weight_floor: 0.01
   entropy_reg: 0.005
   num_restarts: 2
+  random_search_samples: 128
+  de_maxiter: 40
+  de_popsize: 12
+  de_polish: false
 
 clustering:
   # Options: agglo, components, hdbscan, leiden

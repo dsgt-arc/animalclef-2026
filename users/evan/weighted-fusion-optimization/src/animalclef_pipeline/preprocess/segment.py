@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import os
 from pathlib import Path
 
 import cv2
@@ -12,9 +13,40 @@ from ..config import PreprocessingConfig
 DEFAULT_SEG_WEIGHTS = "experiments/salamander-seg/003-yolo-seg-train/artifacts/runs/yolo26s-seg/weights/best.pt"
 DEFAULT_SAM3_MODEL_ID = "facebook/sam3"
 
-# Fixed SAM3 recipe from experiments/salamander-seg/01-masks.
-SAM3_POSITIVE_PROMPTS = ("salamander", "salamander legs", "salamander tail")
-SAM3_NEGATIVE_PROMPTS = ("background", "hands", "grass", "dirt", "ground", "soil")
+# Dataset-aware SAM3 prompt profiles. Salamander keeps the reviewed prompt set
+# from experiments/salamander-seg/01-masks; SeaTurtle uses a turtle-specific
+# profile so the same preprocessing path can be QA'd before adding turtle
+# masking into retrieval experiments.
+SAM3_PROMPT_PROFILES = {
+    "salamanderid2025": {
+        "positive": ("salamander", "salamander legs", "salamander tail"),
+        "negative": ("background", "hands", "grass", "dirt", "ground", "soil"),
+    },
+    "seaturtleid2022": {
+        "positive": (
+            "sea turtle",
+            "loggerhead turtle",
+            "turtle shell",
+            "turtle head",
+            "sea turtle body",
+        ),
+        "negative": (
+            "background",
+            "water",
+            "sand",
+            "reef",
+            "coral",
+            "rocks",
+            "person",
+            "diver",
+            "hand",
+        ),
+    },
+}
+SAM3_FALLBACK_PROMPTS = {
+    "positive": ("animal", "animal body"),
+    "negative": ("background", "person", "hand"),
+}
 SAM3_INSTANCE_THRESHOLD = 0.5
 SAM3_MASK_THRESHOLD = 0.5
 SAM3_CLEANUP_OPEN_KERNEL = 5
@@ -47,6 +79,41 @@ def _resolve_torch_device(runtime_device: str | None, explicit_device: str) -> s
     if lowered.isdigit():
         return f"cuda:{lowered}"
     return requested
+
+
+def _normalize_dataset_name(dataset_name: str | None) -> str:
+    return str(dataset_name).strip().lower() if dataset_name else ""
+
+
+def _resolve_sam3_prompts(dataset_name: str | None) -> tuple[list[str], list[str]]:
+    profile = SAM3_PROMPT_PROFILES.get(_normalize_dataset_name(dataset_name), SAM3_FALLBACK_PROMPTS)
+    positive = [str(x).strip() for x in profile["positive"] if str(x).strip()]
+    negative = [str(x).strip() for x in profile["negative"] if str(x).strip()]
+    return positive, negative
+
+
+def resolve_sam3_prompts(dataset_name: str | None) -> tuple[list[str], list[str]]:
+    """Return the dataset-aware SAM3 prompt lists used at runtime."""
+
+    return _resolve_sam3_prompts(dataset_name)
+
+
+def resolve_sam3_prompt_profile_name(dataset_name: str | None) -> str:
+    dataset_key = _normalize_dataset_name(dataset_name)
+    if dataset_key in SAM3_PROMPT_PROFILES:
+        return dataset_key
+    return "fallback"
+
+
+def _sam3_local_files_only(model_id: str | Path) -> bool:
+    model_path = Path(str(model_id)).expanduser()
+    if model_path.exists():
+        return True
+    offline_flags = {
+        str(os.environ.get("HF_HUB_OFFLINE", "")).strip().lower(),
+        str(os.environ.get("TRANSFORMERS_OFFLINE", "")).strip().lower(),
+    }
+    return any(flag in {"1", "true", "yes", "on"} for flag in offline_flags)
 
 
 def _move_batch_to_device(batch, device):
@@ -269,7 +336,7 @@ class YoloSegmentPreTransform:
 
 
 class Sam3SegmentPreTransform:
-    """SAM3 transform using the fixed 01-masks prompt and cleanup profile."""
+    """SAM3 transform using dataset-aware prompt and cleanup profiles."""
 
     def __init__(
         self,
@@ -282,6 +349,7 @@ class Sam3SegmentPreTransform:
         square_pad: bool = False,
         crop_before_square_pad: bool = True,
         model_id: str = DEFAULT_SAM3_MODEL_ID,
+        dataset_name: str | None = None,
     ):
         if variant not in {"masked_rgb", "mask_crop"}:
             raise ValueError(f"Unsupported segmentation variant: {variant}")
@@ -294,8 +362,8 @@ class Sam3SegmentPreTransform:
         self.min_mask_area_ratio = float(max(0.0, min_mask_area_ratio))
         self.square_pad = bool(square_pad)
         self.crop_before_square_pad = bool(crop_before_square_pad)
-        self.positive_prompts = list(SAM3_POSITIVE_PROMPTS)
-        self.negative_prompts = list(SAM3_NEGATIVE_PROMPTS)
+        self.dataset_name = str(dataset_name).strip() if dataset_name else ""
+        self.positive_prompts, self.negative_prompts = _resolve_sam3_prompts(dataset_name)
 
         self._processor = None
         self._model = None
@@ -305,8 +373,11 @@ class Sam3SegmentPreTransform:
         from transformers import Sam3Model, Sam3Processor
 
         if self._processor is None or self._model is None:
-            self._processor = Sam3Processor.from_pretrained(self.model_id, trust_remote_code=True)
-            self._model = Sam3Model.from_pretrained(self.model_id, trust_remote_code=True)
+            from_pretrained_kwargs = {"trust_remote_code": True}
+            if _sam3_local_files_only(self.model_id):
+                from_pretrained_kwargs["local_files_only"] = True
+            self._processor = Sam3Processor.from_pretrained(self.model_id, **from_pretrained_kwargs)
+            self._model = Sam3Model.from_pretrained(self.model_id, **from_pretrained_kwargs)
             self._model.to(torch.device(self.device))
             self._model.eval()
         return self._processor, self._model
@@ -381,25 +452,28 @@ class Sam3SegmentPreTransform:
         except Exception:
             vision_embeds = None
 
-        pos_mask = np.zeros((h, w), dtype=np.uint8)
-        for prompt in self.positive_prompts:
-            pm = self._run_prompt_mask(
-                image=image,
-                prompt=prompt,
-                vision_embeds=vision_embeds,
-                target_sizes=target_sizes,
-            )
-            pos_mask = np.maximum(pos_mask, pm)
+        def _prompt_union(prompts: list[str], *, cached_vision, cached_target_sizes) -> np.ndarray:
+            merged = np.zeros((h, w), dtype=np.uint8)
+            for prompt in prompts:
+                pm = self._run_prompt_mask(
+                    image=image,
+                    prompt=prompt,
+                    vision_embeds=cached_vision,
+                    target_sizes=cached_target_sizes,
+                )
+                merged = np.maximum(merged, pm)
+            return merged
 
-        neg_mask = np.zeros((h, w), dtype=np.uint8)
-        for prompt in self.negative_prompts:
-            nm = self._run_prompt_mask(
-                image=image,
-                prompt=prompt,
-                vision_embeds=vision_embeds,
-                target_sizes=target_sizes,
-            )
-            neg_mask = np.maximum(neg_mask, nm)
+        pos_mask = _prompt_union(
+            self.positive_prompts,
+            cached_vision=vision_embeds,
+            cached_target_sizes=target_sizes,
+        )
+        neg_mask = _prompt_union(
+            self.negative_prompts,
+            cached_vision=vision_embeds,
+            cached_target_sizes=target_sizes,
+        )
 
         final = np.where((pos_mask > 0) & (neg_mask == 0), 255, 0).astype(np.uint8)
         if np.count_nonzero(final) == 0 and np.count_nonzero(pos_mask) > 0:
@@ -463,6 +537,7 @@ def build_segment_pre_transform(
     backend_override: str | None = None,
     square_pad: bool = False,
     crop_before_square_pad: bool = True,
+    dataset_name: str | None = None,
 ) -> Callable | None:
     if not enabled:
         return None
@@ -503,6 +578,8 @@ def build_segment_pre_transform(
             min_mask_area_ratio=float(cfg.seg_min_mask_area_ratio),
             square_pad=bool(square_pad),
             crop_before_square_pad=bool(crop_before_square_pad),
+            model_id=str(getattr(cfg, "sam3_model_id", DEFAULT_SAM3_MODEL_ID) or DEFAULT_SAM3_MODEL_ID),
+            dataset_name=dataset_name,
         )
 
     raise ValueError(

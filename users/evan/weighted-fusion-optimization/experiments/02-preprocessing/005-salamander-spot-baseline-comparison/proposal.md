@@ -1,5 +1,13 @@
 # Proposal: 005-salamander-spot-baseline-comparison
 
+**Status**: completed
+
+## Update
+
+The corrected rerun was completed on 2026-03-12.
+
+The original issue was real: the masked wildlife-tools path used by `wt_aliked_lg` was extracting keypoints on the unmasked image and only filtering them after extraction. The corrected rerun regenerated all three branches with the intended order: segment first, mask image first, then extract keypoints.
+
 ## Objective
 
 Run a direct three-way ablation on `SalamanderID2025` to answer whether local matching works better on:
@@ -47,11 +55,11 @@ Run three local variants:
   - no local mask
 - body-masked local:
   - same two local channels
-  - SAM3 body mask used as the ROI for local keypoint retention and matching
+  - SAM3 body mask used before ALIKED extraction and as the ROI for masked local matching
   - no spot geometry
 - spot-masked local:
   - same two local channels
-  - SAM3 spot mask used as the ROI for local keypoint retention and matching
+  - SAM3 spot mask used before ALIKED extraction and as the ROI for masked local matching
   - no spot geometry
 
 Add matcher-level evaluation with the package `pair-bench` runner for each variant so the experiment can answer:
@@ -86,3 +94,11 @@ Add matcher-level evaluation with the package `pair-bench` runner for each varia
   - validation `bcubed_f1`
   - pair-benchmark `roc_auc` / `pr_auc`
   - test cluster fragmentation profile
+
+## Outcome
+
+- `body-masked-local` won this three-way comparison with `ari_selected=0.1384`
+- `raw-local-control` and `spot-masked-local` tied at `0.1177`
+- body masking improved matcher-level quality modestly on this old raw-base setup
+- spot-only masking did not help and should not be pursued further from this branch
+- the whole experiment is now superseded for current default selection by the later square-pad Salamander experiments

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import warnings
 
 import torch
@@ -11,6 +12,43 @@ MIEWID_DEFAULT_NAME = "miewid-msv3"
 MIEWID_ALIASES = ("miewid", "miewid-msv3", "miew")
 _MIEWID_MEAN = (0.485, 0.456, 0.406)
 _MIEWID_STD = (0.229, 0.224, 0.225)
+
+
+def _normalize_tied_weight_mapping(model: torch.nn.Module) -> None:
+    tied_attr = getattr(model, "all_tied_weights_keys", None)
+    if isinstance(tied_attr, dict):
+        return
+    if isinstance(tied_attr, set):
+        model.all_tied_weights_keys = {key: None for key in tied_attr}
+        return
+
+    fallback = getattr(model, "_tied_weights_keys", None)
+    if fallback is None:
+        fallback = getattr(type(model), "_tied_weights_keys", None)
+
+    if isinstance(fallback, dict):
+        model.all_tied_weights_keys = dict(fallback)
+    elif fallback:
+        model.all_tied_weights_keys = {key: None for key in fallback}
+    else:
+        model.all_tied_weights_keys = {}
+
+
+@contextmanager
+def _patched_mark_tied_weights_as_initialized():
+    import transformers.modeling_utils as modeling_utils
+
+    original = modeling_utils.PreTrainedModel.mark_tied_weights_as_initialized
+
+    def _patched(self_model, *args, **kwargs):
+        _normalize_tied_weight_mapping(self_model)
+        return original(self_model, *args, **kwargs)
+
+    modeling_utils.PreTrainedModel.mark_tied_weights_as_initialized = _patched
+    try:
+        yield
+    finally:
+        modeling_utils.PreTrainedModel.mark_tied_weights_as_initialized = original
 
 
 class MiewIdWrapper(torch.nn.Module):
@@ -28,43 +66,17 @@ class MiewIdWrapper(torch.nn.Module):
             if "all_tied_weights_keys" not in str(exc):
                 raise
 
-            import transformers.modeling_utils as modeling_utils
-
-            original = modeling_utils.PreTrainedModel._adjust_tied_keys_with_tied_pointers
-
-            def _patched(self_model, missing_and_mismatched):
-                tied_attr = getattr(self_model, "all_tied_weights_keys", None)
-                if isinstance(tied_attr, set):
-                    self_model.all_tied_weights_keys = {k: None for k in tied_attr}
-                elif tied_attr is None:
-                    fallback = getattr(self_model, "_tied_weights_keys", None)
-                    if isinstance(fallback, dict):
-                        self_model.all_tied_weights_keys = dict(fallback)
-                    elif fallback is None:
-                        self_model.all_tied_weights_keys = {}
-                    else:
-                        self_model.all_tied_weights_keys = {k: None for k in fallback}
-
-                out = original(self_model, missing_and_mismatched)
-                tied_attr = getattr(self_model, "all_tied_weights_keys", None)
-                if isinstance(tied_attr, set):
-                    self_model.all_tied_weights_keys = {k: None for k in tied_attr}
-                return out
-
-            modeling_utils.PreTrainedModel._adjust_tied_keys_with_tied_pointers = _patched
-            try:
-                warnings.warn(
-                    "Applied compatibility patch for miewid-msv3 remote model with current transformers version.",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
+            warnings.warn(
+                "Applied compatibility patch for miewid-msv3 remote model with current transformers version.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            with _patched_mark_tied_weights_as_initialized():
                 self.model = AutoModel.from_pretrained(
                     model_tag,
                     trust_remote_code=True,
                     low_cpu_mem_usage=False,
                 )
-            finally:
-                modeling_utils.PreTrainedModel._adjust_tied_keys_with_tied_pointers = original
         self.model.eval()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:

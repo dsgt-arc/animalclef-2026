@@ -4,7 +4,10 @@ from collections.abc import Callable
 
 from ..config import PreprocessingConfig
 from .crop import CropBlackBorders
-from .segment import build_segment_pre_transform
+from .orientation import (
+    build_orientation_row_transform,
+    describe_orientation_canonicalization,
+)
 from .views import compose_image_transforms, generate_views, transform_uses_cuda
 
 
@@ -39,6 +42,12 @@ _SEGMENT_CROP_SQUARE_PAD_ALIASES = {
     "sam3_mask_crop_square_pad",
 }
 _SEGMENT_ALL_ALIASES = _SEGMENT_MASKED_ALIASES | _SEGMENT_CROP_ALIASES
+
+
+def build_segment_pre_transform(*args, **kwargs):
+    from .segment import build_segment_pre_transform as _build_segment_pre_transform
+
+    return _build_segment_pre_transform(*args, **kwargs)
 
 
 def _normalize_mode_for_dataset(mode: str, dataset_name: str) -> str:
@@ -93,6 +102,7 @@ def build_pre_transform_for_mode(
     cfg: PreprocessingConfig,
     mode: str,
     runtime_device: str | None = None,
+    dataset_name: str | None = None,
 ) -> Callable | None:
     mode_norm = str(mode).strip().lower()
     if mode_norm in {"", "none", "off"}:
@@ -114,6 +124,7 @@ def build_pre_transform_for_mode(
             variant="masked_rgb",
             runtime_device=runtime_device,
             backend_override=backend_override,
+            dataset_name=dataset_name,
         )
     if mode_norm in {
         "masked_rgb_square_pad",
@@ -133,6 +144,7 @@ def build_pre_transform_for_mode(
             runtime_device=runtime_device,
             backend_override=backend_override,
             square_pad=True,
+            dataset_name=dataset_name,
         )
     if mode_norm in {
         "masked_rgb_square_pad_fullframe",
@@ -153,6 +165,7 @@ def build_pre_transform_for_mode(
             backend_override=backend_override,
             square_pad=True,
             crop_before_square_pad=False,
+            dataset_name=dataset_name,
         )
     if mode_norm in {"mask_crop", "seg_mask_crop", "yolo_mask_crop", "sam3_mask_crop"}:
         backend_override = None
@@ -166,6 +179,7 @@ def build_pre_transform_for_mode(
             variant="mask_crop",
             runtime_device=runtime_device,
             backend_override=backend_override,
+            dataset_name=dataset_name,
         )
     if mode_norm in {
         "mask_crop_square_pad",
@@ -185,6 +199,7 @@ def build_pre_transform_for_mode(
             runtime_device=runtime_device,
             backend_override=backend_override,
             square_pad=True,
+            dataset_name=dataset_name,
         )
     raise ValueError(
         f"Unsupported preprocessing mode '{mode_norm}'. "
@@ -202,7 +217,12 @@ def build_dataset_pre_transform(
 ) -> Callable | None:
     mode = resolve_preprocess_mode(cfg, dataset_name)
     try:
-        return build_pre_transform_for_mode(cfg, mode, runtime_device=runtime_device)
+        return build_pre_transform_for_mode(
+            cfg,
+            mode,
+            runtime_device=runtime_device,
+            dataset_name=dataset_name,
+        )
     except ValueError as exc:
         raise ValueError(
             f"Unsupported preprocessing mode '{mode}' for dataset '{dataset_name}'. "
@@ -216,9 +236,11 @@ def build_dataset_pre_transform(
 __all__ = [
     "CropBlackBorders",
     "build_pre_transform_for_mode",
+    "build_orientation_row_transform",
     "build_dataset_pre_transform",
     "build_segment_pre_transform",
     "compose_image_transforms",
+    "describe_orientation_canonicalization",
     "generate_views",
     "resolve_preprocess_mode",
     "resolve_segmentation_backend_for_mode",

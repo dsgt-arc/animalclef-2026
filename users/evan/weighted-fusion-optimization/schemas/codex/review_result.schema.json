@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "decision_impact",
+    "summary",
+    "findings",
+    "recommended_next_action",
+    "working_knowledge_change"
+  ],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "valid",
+        "invalid",
+        "needs_manual_review"
+      ]
+    },
+    "decision_impact": {
+      "type": "string",
+      "enum": [
+        "adopt",
+        "keep_diagnostic",
+        "reject",
+        "rerun",
+        "triage"
+      ]
+    },
+    "summary": {
+      "type": "string"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "recommended_next_action": {
+      "type": "string"
+    },
+    "working_knowledge_change": {
+      "type": "string"
+    }
+  }
+}

@@ -31,10 +31,12 @@ The raw export declares two classes (`background`, `salamander`), but almost eve
 Run from the repo root and keep caches on scratch:
 
 ```bash
-export UV_PROJECT_ENVIRONMENT=~/scratch/animalclef-2026/.venv
-export UV_LINK_MODE=copy
-export HF_HOME=~/scratch/.cache/huggingface
-export TORCH_HOME=~/scratch/.cache/torch
+export UV_PROJECT_ENVIRONMENT=/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/.venv
+export UV_CACHE_DIR="${SCRATCH:-$HOME/scratch}/animalclef-2026/.uv-cache"
+export XDG_CACHE_HOME="$HOME/scratch/.cache"
+export UV_LINK_MODE=clone
+export HF_HOME="$XDG_CACHE_HOME/huggingface"
+export TORCH_HOME="$XDG_CACHE_HOME/torch"
 ```
 
 ## 1. Prepare The Dataset
@@ -135,4 +137,3 @@ sbatch experiments/salamander-segmentation/predict_animalclef.sbatch
 - `metrics/mAP50-95(M)`
 
 Use `results.md` to record the final best checkpoint and the validation numbers you decide to compare.
-

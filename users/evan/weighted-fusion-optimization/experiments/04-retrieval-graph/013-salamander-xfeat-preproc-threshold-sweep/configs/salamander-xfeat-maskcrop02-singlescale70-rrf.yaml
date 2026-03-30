@@ -1,0 +1,82 @@
+audit:
+  combine_mode: similarity_fuse
+  xfeat:
+    enabled: true
+    source: auto
+    repo_dir: null
+    weights_path: null
+    long_edge: 1024
+    square_pad: true
+    apply_global_tta: false
+    batch_size: 16
+    num_workers: 4
+    top_k: 4096
+    dense_multiscale: false
+    detection_threshold: 0.05
+    knn_k: 300
+    rrf_k: 60
+    mnn_min_cossim: 0.70
+    pair_score_mode: match_ratio
+    pair_batch_size: 32
+    pair_similarity_chunk_size: 128
+    pair_block_size: 256
+    mode: global_xfeat_pairwise_rrf
+calibration:
+  method: none
+clustering:
+  method: components
+data:
+  cv_fold_index: 0
+  cv_n_splits: 5
+  datasets:
+  - SalamanderID2025
+  nested_tuning: false
+  root_dir: ~/scratch/animalclef2026
+  split_strategy: identity_group_kfold
+experiment:
+  name: 013-sal-xfeat-maskcrop02-singlescale70-rrf
+  seed: 42
+fusion:
+  method: equal_average
+global:
+  batch_size: 64
+  mega_image_size: 384
+  mega_model_name: hf-hub:BVRA/MegaDescriptor-L-384
+  miew_image_size: 440
+  miew_model_tag: conservationxlabs/miewid-msv3
+  num_workers: 0
+  primary_model: miewid-msv3
+  resize_mode: stretch
+  resize_pad_fill: 0
+  secondary_model: null
+  tta_hflip: false
+  tta_vflip: false
+local:
+  skip_matching: true
+logging:
+  save_dir: experiments/04-retrieval-graph/013-salamander-xfeat-preproc-threshold-sweep/artifacts/salamander-xfeat-maskcrop02-singlescale70-rrf
+  wandb_project: null
+preprocessing:
+  dataset_modes:
+    SalamanderID2025: sam3_mask_crop_square_pad
+  default_mode: none
+  multiview_modes: []
+  multiview_pool: average
+  orientation:
+    enabled: false
+  seg_backend: sam3
+  seg_background_value: 0
+  seg_crop_margin_frac: 0.02
+  seg_device: cuda
+  seg_min_mask_area_ratio: 0.0005
+retrieval:
+  b: 300
+  k: 300
+  mutual_knn: true
+  rerank:
+    k1: 20
+    k2: 6
+    lambda_value: 0.3
+    method: none
+runtime:
+  device: cuda

@@ -1,0 +1,419 @@
+{
+  "dataset": "SalamanderID2025",
+  "theme": {
+    "accent": "#2A6F97",
+    "accent_alt": "#D1495B",
+    "positive": "#2A9D8F",
+    "negative": "#B23A48",
+    "neutral": "#8D99AE",
+    "background": "#F7F4EA",
+    "text": "#1F2933",
+    "grid": "#D8DEE6"
+  },
+  "figures": [
+    {
+      "id": "01_dataset_profile",
+      "kind": "dataset_profile",
+      "output": "01_dataset_profile.png",
+      "slide_hint": "Why Salamanders Are Hard",
+      "title": "Why Salamanders Are Hard",
+      "subtitle": "Sparse identity coverage makes each false or missing link expensive",
+      "cards": [
+        {
+          "label": "Train images",
+          "value": "1,388",
+          "note": "labeled train images"
+        },
+        {
+          "label": "Train identities",
+          "value": "587",
+          "note": "unique labeled individuals"
+        },
+        {
+          "label": "Images / identity",
+          "value": "2.36",
+          "note": "mean, median 1"
+        },
+        {
+          "label": "Test images",
+          "value": "689",
+          "note": "competition test rows"
+        }
+      ],
+      "sources": [
+        "docs/animalclef2026_species_overview.md"
+      ]
+    },
+    {
+      "id": "02_proof_ladder",
+      "kind": "metric_series",
+      "output": "02_proof_ladder.png",
+      "slide_hint": "The Clean Proof Ladder",
+      "title": "Clean Proof Ladder",
+      "subtitle": "Reviewed Salamander ARI checkpoints for the simplest baseline-to-improvement story",
+      "ylabel": "ARI selected",
+      "records": [
+        {
+          "label": "A0 baseline",
+          "source_type": "single_summary",
+          "path": "experiments/01-baseline/001-baseline-megadescriptor/artifacts/summary.json",
+          "metric_path": "val.ari_selected",
+          "citation": "experiments/01-baseline/001-baseline-megadescriptor/results.md"
+        },
+        {
+          "label": "SAM3 square-pad",
+          "source_type": "single_summary",
+          "path": "experiments/02-preprocessing/003-salamander-sam3-mask-crop-ablation/artifacts/salamander-sam3-mask-crop-square-pad/summary.json",
+          "metric_path": "val.ari_selected",
+          "citation": "experiments/02-preprocessing/003-salamander-sam3-mask-crop-ablation/results.md"
+        },
+        {
+          "label": "Raw-base TTA vflip",
+          "source_type": "cv_summary",
+          "path": "experiments/02-preprocessing/008-salamander-squarepad-tta-sweep/artifacts/cross_val/tta-vflip/cv_summary.json",
+          "metric_path": "ari_selected.mean",
+          "std_metric_path": "ari_selected.std",
+          "citation": "experiments/02-preprocessing/008-salamander-squarepad-tta-sweep/results.md"
+        },
+        {
+          "label": "ALIKED 448 / 1536",
+          "source_type": "cv_summary",
+          "path": "experiments/05-local-matching/001-salamander-aliked-operating-point/artifacts/cross_val/le448-kp1536/cv_summary.json",
+          "metric_path": "ari_selected.mean",
+          "std_metric_path": "ari_selected.std",
+          "citation": "experiments/05-local-matching/001-salamander-aliked-operating-point/results.md"
+        }
+      ],
+      "sources": [
+        "docs/concepts/salamander-ari-improvement-audit.md"
+      ]
+    },
+    {
+      "id": "03_preprocessing_squarepad_grid",
+      "kind": "copy_image",
+      "output": "03_preprocessing_squarepad_grid.png",
+      "slide_hint": "Preprocessing: Slide To Show",
+      "title": "SAM3 Square-Pad Visual Example",
+      "source": "experiments/02-preprocessing/003-salamander-sam3-mask-crop-ablation/visualizations/salamander_after_sam3_masked_rgb_square_pad_grid.png",
+      "missing_message": "No saved SAM3 square-pad grid is currently present in the workspace. Run the existing Salamander segmentation visualization script to populate this slide image.",
+      "citation": "experiments/02-preprocessing/003-salamander-sam3-mask-crop-ablation/visualize_salamander_segmentation.py",
+      "sources": [
+        "experiments/02-preprocessing/README.md"
+      ]
+    },
+    {
+      "id": "04_preprocessing_ari_comparison",
+      "kind": "metric_series",
+      "output": "04_preprocessing_ari_comparison.png",
+      "slide_hint": "Stage 1: Preprocessing",
+      "title": "Preprocessing ARI Comparison",
+      "subtitle": "Matched Salamander-only ablation from experiment 003",
+      "ylabel": "ARI selected",
+      "records": [
+        {
+          "label": "Raw control",
+          "source_type": "single_summary",
+          "path": "experiments/02-preprocessing/003-salamander-sam3-mask-crop-ablation/artifacts/control-raw/summary.json",
+          "metric_path": "val.ari_selected",
+          "citation": "experiments/02-preprocessing/003-salamander-sam3-mask-crop-ablation/results.md"
+        },
+        {
+          "label": "Masked resize",
+          "source_type": "single_summary",
+          "path": "experiments/02-preprocessing/003-salamander-sam3-mask-crop-ablation/artifacts/salamander-sam3-mask-crop/summary.json",
+          "metric_path": "val.ari_selected",
+          "citation": "experiments/02-preprocessing/003-salamander-sam3-mask-crop-ablation/results.md"
+        },
+        {
+          "label": "Masked square-pad",
+          "source_type": "single_summary",
+          "path": "experiments/02-preprocessing/003-salamander-sam3-mask-crop-ablation/artifacts/salamander-sam3-mask-crop-square-pad/summary.json",
+          "metric_path": "val.ari_selected",
+          "citation": "experiments/02-preprocessing/003-salamander-sam3-mask-crop-ablation/results.md"
+        },
+        {
+          "label": "Full-frame square-pad",
+          "source_type": "single_summary",
+          "path": "experiments/02-preprocessing/003-salamander-sam3-mask-crop-ablation/artifacts/salamander-sam3-mask-crop-square-pad-fullframe/summary.json",
+          "metric_path": "val.ari_selected",
+          "citation": "experiments/02-preprocessing/003-salamander-sam3-mask-crop-ablation/results.md"
+        }
+      ],
+      "sources": [
+        "experiments/02-preprocessing/003-salamander-sam3-mask-crop-ablation/results.md"
+      ]
+    },
+    {
+      "id": "05_tta_and_body_tta",
+      "kind": "comparison_panels",
+      "output": "05_tta_and_body_tta.png",
+      "slide_hint": "Stage 1: Preprocessing",
+      "title": "TTA Results",
+      "subtitle": "Raw-base TTA held up cleanly; body-base TTA did not become a new default",
+      "panels": [
+        {
+          "title": "Raw-base TTA (experiment 008)",
+          "comparison_path": "experiments/02-preprocessing/008-salamander-squarepad-tta-sweep/artifacts/cross_val/comparison_tta_cv_variants.json",
+          "metric_key": "ari_selected",
+          "variants": [
+            "tta-off",
+            "tta-hflip",
+            "tta-vflip"
+          ]
+        },
+        {
+          "title": "Body-base TTA (experiment 009)",
+          "comparison_path": "experiments/02-preprocessing/009-salamander-squarepad-body-tta-sweep/artifacts/cross_val/comparison_tta_cv_variants.json",
+          "metric_key": "ari_selected",
+          "variants": [
+            "tta-off",
+            "tta-hflip",
+            "tta-vflip"
+          ]
+        }
+      ],
+      "sources": [
+        "experiments/02-preprocessing/008-salamander-squarepad-tta-sweep/results.md",
+        "experiments/02-preprocessing/009-salamander-squarepad-body-tta-sweep/results.md"
+      ]
+    },
+    {
+      "id": "06_multiview_fold_deltas",
+      "kind": "fold_delta_pair",
+      "output": "06_multiview_fold_deltas.png",
+      "slide_hint": "Stage 2: Global Embeddings And Multiview Retrieval",
+      "title": "Multiview Retrieval Was Real But Unstable",
+      "subtitle": "Fold-by-fold ARI delta of raw-avg multiview versus control",
+      "metric_key": "ari_selected",
+      "baseline": {
+        "source_type": "cv_summary",
+        "path": "experiments/03-global-embeddings/001-salamander-multiview-retrieval-sweep/artifacts/cross_val/control/cv_summary.json"
+      },
+      "candidate": {
+        "source_type": "cv_summary",
+        "path": "experiments/03-global-embeddings/001-salamander-multiview-retrieval-sweep/artifacts/cross_val/default-plus-raw-avg/cv_summary.json"
+      },
+      "sources": [
+        "experiments/03-global-embeddings/001-salamander-multiview-retrieval-sweep/results.md"
+      ]
+    },
+    {
+      "id": "07_retrieval_tradeoff",
+      "kind": "retrieval_tradeoff",
+      "output": "07_retrieval_tradeoff.png",
+      "slide_hint": "Stage 3: Retrieval Graph",
+      "title": "Retrieval Tradeoff",
+      "subtitle": "The safer graph pruned many edges, but ARI still fell slightly",
+      "records": [
+        {
+          "label": "Control",
+          "source_type": "single_summary",
+          "path": "experiments/04-retrieval-graph/007-salamander-shortlist-rerank-sweep/artifacts/discovery/control-k050-b050-mutual-on-raw/summary.json",
+          "citation": "experiments/04-retrieval-graph/007-salamander-shortlist-rerank-sweep/results.md"
+        },
+        {
+          "label": "k050-b030 mutual-on-raw",
+          "source_type": "single_summary",
+          "path": "experiments/04-retrieval-graph/007-salamander-shortlist-rerank-sweep/artifacts/discovery/k050-b030-mutual-on-raw/summary.json",
+          "citation": "experiments/04-retrieval-graph/007-salamander-shortlist-rerank-sweep/results.md"
+        }
+      ],
+      "sources": [
+        "experiments/04-retrieval-graph/007-salamander-shortlist-rerank-sweep/results.md"
+      ]
+    },
+    {
+      "id": "08_local_matching_operating_points",
+      "kind": "local_combo",
+      "output": "08_local_matching_operating_points.png",
+      "slide_hint": "Stage 4: Local Matching",
+      "title": "Local Matching Delivered One Of The Strongest Stable Gains",
+      "subtitle": "ALIKED operating points on the square-pad branch, plus raw-A0 shortlist density bootstrap",
+      "comparison_path": "experiments/05-local-matching/001-salamander-aliked-operating-point/artifacts/cross_val/comparison_phase_a_cv_variants.json",
+      "comparison_metric_key": "ari_selected",
+      "comparison_variants": [
+        "le384-kp1024",
+        "le384-kp1536",
+        "le448-kp1536",
+        "le448-kp2048",
+        "le448-kp3072"
+      ],
+      "bootstrap_records": [
+        {
+          "label": "k050_b050",
+          "source_type": "single_summary",
+          "path": "experiments/05-local-matching/003-salamander-a0-local-budget-bootstrap/artifacts/01-a0-wt-aliked-lg-k050-b050/summary.json",
+          "metric_path": "val.ari_selected",
+          "citation": "experiments/05-local-matching/003-salamander-a0-local-budget-bootstrap/results.md"
+        },
+        {
+          "label": "k300_b300",
+          "source_type": "single_summary",
+          "path": "experiments/05-local-matching/003-salamander-a0-local-budget-bootstrap/artifacts/02-a0-wt-aliked-lg-k300-b300/summary.json",
+          "metric_path": "val.ari_selected",
+          "citation": "experiments/05-local-matching/003-salamander-a0-local-budget-bootstrap/results.md"
+        }
+      ],
+      "sources": [
+        "experiments/05-local-matching/001-salamander-aliked-operating-point/results.md",
+        "experiments/05-local-matching/003-salamander-a0-local-budget-bootstrap/results.md"
+      ]
+    },
+    {
+      "id": "09_calibration_route_decision",
+      "kind": "metric_series",
+      "output": "09_calibration_route_decision.png",
+      "slide_hint": "Stage 5: Calibration",
+      "title": "Calibration Route Decision",
+      "subtitle": "Grouped 5-fold review closed the single-channel route question",
+      "ylabel": "ARI selected",
+      "records": [
+        {
+          "label": "ALIKED ratio + platt",
+          "source_type": "cv_summary",
+          "path": "experiments/06-calibration/004-salamander-a0-score-mode-calibration-route-decision/artifacts/cross_val/k300_b300/ari_wt/004-sal20ratio-k300_b300-ari_wt-wt-aliked-lg-cal-platt/cv_summary.json",
+          "metric_path": "ari_selected.mean",
+          "std_metric_path": "ari_selected.std",
+          "citation": "experiments/06-calibration/004-salamander-a0-score-mode-calibration-route-decision/results.md"
+        },
+        {
+          "label": "DISK ratio + platt",
+          "source_type": "cv_summary",
+          "path": "experiments/06-calibration/004-salamander-a0-score-mode-calibration-route-decision/artifacts/cross_val/k300_b300/ari_wt/004-sal20ratio-k300_b300-ari_wt-wt-disk-lg-cal-platt/cv_summary.json",
+          "metric_path": "ari_selected.mean",
+          "std_metric_path": "ari_selected.std",
+          "citation": "experiments/06-calibration/004-salamander-a0-score-mode-calibration-route-decision/results.md"
+        },
+        {
+          "label": "ALIKED raw + platt",
+          "source_type": "cv_summary",
+          "path": "experiments/06-calibration/004-salamander-a0-score-mode-calibration-route-decision/artifacts/cross_val/k300_b300/ari_wt/004-sal20raw-k300_b300-ari_wt-wt-aliked-lg-cal-platt/cv_summary.json",
+          "metric_path": "ari_selected.mean",
+          "std_metric_path": "ari_selected.std",
+          "citation": "experiments/06-calibration/004-salamander-a0-score-mode-calibration-route-decision/results.md"
+        },
+        {
+          "label": "DISK raw + platt",
+          "source_type": "cv_summary",
+          "path": "experiments/06-calibration/004-salamander-a0-score-mode-calibration-route-decision/artifacts/cross_val/k300_b300/ari_wt/004-sal20raw-k300_b300-ari_wt-wt-disk-lg-cal-platt/cv_summary.json",
+          "metric_path": "ari_selected.mean",
+          "std_metric_path": "ari_selected.std",
+          "citation": "experiments/06-calibration/004-salamander-a0-score-mode-calibration-route-decision/results.md"
+        }
+      ],
+      "sources": [
+        "experiments/06-calibration/004-salamander-a0-score-mode-calibration-route-decision/results.md"
+      ]
+    },
+    {
+      "id": "10_fusion_finalists",
+      "kind": "metric_series",
+      "output": "10_fusion_finalists.png",
+      "slide_hint": "Stage 6: Fusion",
+      "title": "Fusion Finalists",
+      "subtitle": "The raw core-4 weighted fusion stack is the current best-known reviewed Salamander result",
+      "ylabel": "ARI selected",
+      "records": [
+        {
+          "label": "Ratio core-4 equal-average",
+          "source_type": "literal",
+          "value": 0.3526,
+          "std": 0.0756,
+          "citation": "experiments/07-fusion/002-salamander-a0-wildlife-multichannel-route-decision/results.md"
+        },
+        {
+          "label": "Ratio core-4 powell-linear",
+          "source_type": "literal",
+          "value": 0.4299,
+          "std": 0.0902,
+          "citation": "experiments/07-fusion/002-salamander-a0-wildlife-multichannel-route-decision/results.md"
+        },
+        {
+          "label": "Raw core-4 equal-average",
+          "source_type": "cv_summary",
+          "path": "experiments/07-fusion/002-salamander-a0-wildlife-multichannel-route-decision/artifacts/cross_val/k300_b300/finalist_fusion/002-sal21raw-k300_b300-finalist_fusion-wt-aliked-lg--wt-disk-lg--wt-sift-lg--wt-superpoint-lg-cal-platt-fusion-equal-average/cv_summary.json",
+          "metric_path": "ari_selected.mean",
+          "std_metric_path": "ari_selected.std",
+          "citation": "experiments/07-fusion/002-salamander-a0-wildlife-multichannel-route-decision/results.md"
+        },
+        {
+          "label": "Raw core-4 powell-linear",
+          "source_type": "cv_summary",
+          "path": "experiments/07-fusion/002-salamander-a0-wildlife-multichannel-route-decision/artifacts/cross_val/k300_b300/finalist_fusion/002-sal21raw-k300_b300-finalist_fusion-wt-aliked-lg--wt-disk-lg--wt-sift-lg--wt-superpoint-lg-cal-platt-fusion-powell-linear/cv_summary.json",
+          "metric_path": "ari_selected.mean",
+          "std_metric_path": "ari_selected.std",
+          "citation": "experiments/07-fusion/002-salamander-a0-wildlife-multichannel-route-decision/results.md"
+        }
+      ],
+      "sources": [
+        "experiments/07-fusion/002-salamander-a0-wildlife-multichannel-route-decision/results.md"
+      ]
+    },
+    {
+      "id": "11_negative_results_summary",
+      "kind": "metric_series",
+      "output": "11_negative_results_summary.png",
+      "slide_hint": "What Hurt ARI Or Failed To Hold Up",
+      "title": "Important Negative Or Non-Promotable Results",
+      "subtitle": "These ideas were informative, but they did not become Salamander defaults",
+      "ylabel": "ARI selected",
+      "reference_lines": [
+        {
+          "label": "Current best-known",
+          "value": 0.4586
+        },
+        {
+          "label": "Best clean proof-ladder result",
+          "value": 0.3141
+        }
+      ],
+      "records": [
+        {
+          "label": "Multiview raw-avg",
+          "source_type": "cv_summary",
+          "path": "experiments/03-global-embeddings/001-salamander-multiview-retrieval-sweep/artifacts/cross_val/default-plus-raw-avg/cv_summary.json",
+          "metric_path": "ari_selected.mean",
+          "std_metric_path": "ari_selected.std",
+          "citation": "experiments/03-global-embeddings/001-salamander-multiview-retrieval-sweep/results.md"
+        },
+        {
+          "label": "Body-base TTA vflip",
+          "source_type": "cv_summary",
+          "path": "experiments/02-preprocessing/009-salamander-squarepad-body-tta-sweep/artifacts/cross_val/tta-vflip/cv_summary.json",
+          "metric_path": "ari_selected.mean",
+          "std_metric_path": "ari_selected.std",
+          "citation": "experiments/02-preprocessing/009-salamander-squarepad-body-tta-sweep/results.md"
+        },
+        {
+          "label": "Orientation canon-global-top",
+          "source_type": "single_summary",
+          "path": "experiments/10-species-specialized/001-salamander-orientation-canonicalization/artifacts/discovery/canon-global-top/summary.json",
+          "metric_path": "val.ari_selected",
+          "citation": "experiments/10-species-specialized/001-salamander-orientation-canonicalization/results.md"
+        },
+        {
+          "label": "Spot geometry raw-plus-delaunay",
+          "source_type": "single_summary",
+          "path": "experiments/10-species-specialized/002-salamander-raw-plus-spot-geometry/artifacts/discovery/raw-plus-delaunay/summary.json",
+          "metric_path": "val.ari_selected",
+          "citation": "experiments/10-species-specialized/002-salamander-raw-plus-spot-geometry/results.md"
+        },
+        {
+          "label": "All-matchers fusion",
+          "source_type": "cv_summary",
+          "path": "experiments/07-fusion/003-salamander-a0-all-matchers-platt/artifacts/cross_val/cv_summary.json",
+          "metric_path": "ari_selected.mean",
+          "std_metric_path": "ari_selected.std",
+          "citation": "experiments/07-fusion/003-salamander-a0-all-matchers-platt/results.md"
+        }
+      ],
+      "sources": [
+        "experiments/03-global-embeddings/001-salamander-multiview-retrieval-sweep/results.md",
+        "experiments/02-preprocessing/009-salamander-squarepad-body-tta-sweep/results.md",
+        "experiments/10-species-specialized/001-salamander-orientation-canonicalization/results.md",
+        "experiments/10-species-specialized/002-salamander-raw-plus-spot-geometry/results.md",
+        "experiments/07-fusion/003-salamander-a0-all-matchers-platt/results.md"
+      ]
+    }
+  ]
+}

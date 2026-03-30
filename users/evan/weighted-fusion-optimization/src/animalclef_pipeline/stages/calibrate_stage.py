@@ -25,6 +25,7 @@ class CalibrationStageResult:
     calib_pairs_n: int = 0
     calib_local_pairs_n: int = 0
     b_effective: int = 0
+    rerank_metadata: dict[str, object] = field(default_factory=dict)
     ran: bool = False
 
 
@@ -47,6 +48,8 @@ def fit_calibration_stage(
     wt_channels,
     kornia_channels,
     pre_transform: object | None,
+    global_row_transform: object | None,
+    local_row_transform: object | None,
     global_view_modes: list[str],
     global_view_pool: str,
 ) -> CalibrationStageResult:
@@ -71,6 +74,7 @@ def fit_calibration_stage(
         pipes=global_pipes,
         view_modes=global_view_modes,
         pool_method=global_view_pool,
+        row_transform=global_row_transform,
     )
     _log(f"[{ds_name}] Global calibration similarity done in {time.perf_counter() - t0:.1f}s")
     np.save(ds_out / "calib_global_sim.npy", calib_sim.astype(np.float32))
@@ -82,11 +86,13 @@ def fit_calibration_stage(
         k=cfg.retrieval.k,
         b=cfg.retrieval.b,
         mutual_knn=cfg.retrieval.mutual_knn,
+        rerank_cfg=cfg.retrieval.rerank,
         with_connectivity=False,
     )
     result.calib_pairs_n = int(len(shortlist.pairs))
     result.calib_local_pairs_n = int(len(shortlist.local_pairs))
     result.b_effective = int(shortlist.b_effective)
+    result.rerank_metadata = dict(shortlist.rerank_metadata)
     _log(
         f"[{ds_name}] Calibration KNN built in {time.perf_counter() - t0:.1f}s "
         f"with {result.calib_pairs_n} candidate pairs"
@@ -132,12 +138,14 @@ def fit_calibration_stage(
     local_calib_raw = run_local_matching(
         ds_name=ds_name,
         stage="calibration",
+        score_mode=cfg.local.match_score_mode,
         wt_channels=wt_channels,
         kornia_channels=kornia_channels,
         meta_df=calib_df,
         root=dataset_root,
         pairs=calib_local_pairs_full,
         pre_transform=pre_transform,
+        row_transform=local_row_transform,
         gating_enabled=bool(cfg.local.gating.enabled),
         gating_low=float(cfg.local.gating.low_threshold),
         gating_high=float(cfg.local.gating.high_threshold),

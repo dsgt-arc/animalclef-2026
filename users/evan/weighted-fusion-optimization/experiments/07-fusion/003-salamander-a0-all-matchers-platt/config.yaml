@@ -1,0 +1,97 @@
+experiment:
+  name: "003-salamander-a0-all-matchers-platt"
+  seed: 42
+
+data:
+  root_dir: "~/scratch/animalclef2026"
+  datasets: ["SalamanderID2025"]
+  split_strategy: "identity_group_kfold"
+  cv_n_splits: 5
+  cv_fold_index: 0
+  nested_tuning: true
+  inner_cv_n_splits: 3
+  inner_cv_fold_index: 0
+  dataset_caps:
+    SalamanderID2025:
+      calib_max_per_id: 6
+      calib_max_total: 420
+      val_max_per_id: 6
+      val_max_total: 600
+
+preprocessing:
+  default_mode: "none"
+  seg_backend: "sam3"
+  seg_device: "cuda"
+  seg_background_value: 0
+  seg_crop_margin_frac: 0.08
+  seg_min_mask_area_ratio: 0.0005
+
+global:
+  primary_model: "megadescriptor-l-384"
+  secondary_model: null
+  tta_hflip: false
+  tta_vflip: false
+  mega_model_name: "hf-hub:BVRA/MegaDescriptor-L-384"
+  mega_image_size: 384
+  batch_size: 64
+  num_workers: 0
+
+retrieval:
+  k: 300
+  b: 300
+  mutual_knn: true
+
+local:
+  skip_matching: false
+  wildlife_tools_channels:
+    - "wt_aliked_lg"
+    - "wt_disk_lg"
+    - "wt_sift_lg"
+    - "wt_superpoint_lg"
+    - "wt_loftr"
+  kornia_channels:
+    - "kornia_keynet_adalam"
+    - "kornia_keynet_smnn"
+    - "kornia_disk_adalam"
+    - "kornia_disk_smnn"
+    - "kornia_disk_lg"
+  enable_loftr: true
+  local_resize_long_edge: 384
+  local_max_kp: 1024
+  kornia_max_kp: 2048
+  pair_batch_size: 32
+  pair_num_workers: 0
+  count_thresholds: [0.3]
+  match_score_mode: "matches"
+  gating:
+    enabled: false
+    low_threshold: 0.15
+    high_threshold: 0.85
+  salamander_spot:
+    enabled: false
+    datasets: ["SalamanderID2025"]
+    run_spot_geometry: false
+    run_spot_masked_wildlife: false
+    run_spot_masked_kornia: false
+
+calibration:
+  method: "platt"
+  positive_pairs_per_id: 8
+  hard_negative_ratio: 0.5
+  min_pairs_per_channel: 100
+
+fusion:
+  method: "equal_average"
+  uncalibrated_local_normalization: "none"
+  alpha_initial: 0.5
+
+clustering:
+  method: "agglo"
+  agglo_threshold_grid: [0.10, 0.12, 0.14, 0.16, 0.18, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45]
+
+runtime:
+  device: "cuda"
+
+logging:
+  save_dir: "experiments/07-fusion/003-salamander-a0-all-matchers-platt/artifacts/cross_val"
+  wandb_project: null

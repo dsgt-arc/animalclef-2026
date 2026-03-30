@@ -1,0 +1,52 @@
+experiment:
+  name: 008-shortlist-coverage-megadescriptor-lynx-crop-black-hflip-vflip
+  seed: 42
+data:
+  root_dir: ~/scratch/animalclef2026
+  datasets:
+  - LynxID2025
+  split_strategy: identity_group_kfold
+  cv_n_splits: 5
+  cv_fold_index: 0
+  nested_tuning: false
+preprocessing:
+  default_mode: none
+  dataset_modes:
+    LynxID2025: crop_black
+  multiview_modes: []
+  multiview_pool: average
+  orientation:
+    enabled: false
+global:
+  primary_model: megadescriptor-l-384
+  secondary_model: null
+  tta_hflip: true
+  tta_vflip: true
+  resize_mode: stretch
+  resize_pad_fill: 0
+  mega_model_name: hf-hub:BVRA/MegaDescriptor-L-384
+  mega_image_size: 384
+  batch_size: 64
+  num_workers: 4
+retrieval:
+  k: 300
+  b: 300
+  mutual_knn: true
+  rerank:
+    method: none
+    k1: 20
+    k2: 6
+    lambda_value: 0.3
+local:
+  skip_matching: true
+calibration:
+  method: none
+fusion:
+  method: equal_average
+clustering:
+  method: components
+runtime:
+  device: cuda
+logging:
+  save_dir: experiments/04-retrieval-graph/008-global-backbone-shortlist-coverage-audit/artifacts/megadescriptor-lynx-crop-black-hflip-vflip
+  wandb_project: null

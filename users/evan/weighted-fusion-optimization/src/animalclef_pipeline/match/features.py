@@ -78,8 +78,8 @@ def normalize_similarity_output(raw: Any) -> np.ndarray | dict[str, np.ndarray]:
     (e.g. ``CosineSimilarity`` or single-threshold ``CollectCounts``).
 
     Returns ``dict[str, np.ndarray]`` when the raw output contains multiple
-    threshold channels (multi-threshold ``CollectCounts``), keyed by
-    ``"t{threshold}"`` so each channel can be calibrated independently.
+    threshold or confidence-summary channels, keyed by ``"t{threshold}"`` for
+    numeric thresholds and by the original string key for named summaries.
     """
     if isinstance(raw, np.ndarray):
         return raw.astype(np.float32)
@@ -88,13 +88,16 @@ def normalize_similarity_output(raw: Any) -> np.ndarray | dict[str, np.ndarray]:
         if "score" in raw and isinstance(raw["score"], np.ndarray):
             return raw["score"].astype(np.float32)
 
-        numeric_keys = [k for k in raw if isinstance(k, (float, int))]
-        if len(numeric_keys) == 1:
-            return np.asarray(raw[numeric_keys[0]], dtype=np.float32)
-        if len(numeric_keys) > 1:
-            return {
-                f"t{k}": np.asarray(raw[k], dtype=np.float32)
-                for k in sorted(numeric_keys)
-            }
+        out: dict[str, np.ndarray] = {}
+        numeric_keys = sorted(k for k in raw if isinstance(k, (float, int)))
+        string_keys = sorted(k for k in raw if isinstance(k, str) and k not in {"idx0", "idx1"})
+        for key in numeric_keys:
+            out[f"t{key}"] = np.asarray(raw[key], dtype=np.float32)
+        for key in string_keys:
+            out[str(key)] = np.asarray(raw[key], dtype=np.float32)
+        if len(out) == 1:
+            return next(iter(out.values()))
+        if out:
+            return out
 
     return np.asarray(raw, dtype=np.float32)

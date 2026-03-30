@@ -85,7 +85,6 @@ local:
     geometry_channels: ["spot_constellation", "spot_delaunay"]
     run_spot_masked_wildlife: true
     run_spot_masked_kornia: true
-
 calibration:
   method: "none"
   positive_pairs_per_id: 8

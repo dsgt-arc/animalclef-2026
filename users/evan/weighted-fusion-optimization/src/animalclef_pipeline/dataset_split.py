@@ -22,7 +22,11 @@ from .data import (
     make_validation_subset,
 )
 from .logging import log as _log
-from .preprocess import build_dataset_pre_transform, resolve_preprocess_mode
+from .preprocess import (
+    build_dataset_pre_transform,
+    build_orientation_row_transform,
+    resolve_preprocess_mode,
+)
 from .utils import ensure_dir
 from .stages import resolve_global_view_modes, resolve_multiview_pool
 
@@ -33,6 +37,8 @@ class DatasetSplitState:
     ds_out: Path
     preprocess_mode: str
     pre_transform: object | None
+    global_row_transform: object | None
+    local_row_transform: object | None
     global_view_modes: list[str]
     global_view_pool: str
     train_df: pd.DataFrame
@@ -87,7 +93,23 @@ def prepare_dataset_split(
         ds_name,
         runtime_device=cfg.runtime.device,
     )
+    global_row_transform = build_orientation_row_transform(
+        cfg.preprocessing,
+        ds_name,
+        apply_to="global",
+    )
+    local_row_transform = build_orientation_row_transform(
+        cfg.preprocessing,
+        ds_name,
+        apply_to="local",
+    )
     _log(f"[{ds_name}] preprocessing.mode={preprocess_mode}")
+    if global_row_transform is not None or local_row_transform is not None:
+        _log(
+            f"[{ds_name}] orientation canonicalization active: "
+            f"global={global_row_transform is not None} "
+            f"local={local_row_transform is not None}"
+        )
     global_view_modes = resolve_global_view_modes(cfg, ds_name)
     global_view_pool = resolve_multiview_pool(cfg.preprocessing.multiview_pool)
     if len(global_view_modes) > 1:
@@ -184,6 +206,8 @@ def prepare_dataset_split(
         ds_out=ds_out,
         preprocess_mode=preprocess_mode,
         pre_transform=pre_transform,
+        global_row_transform=global_row_transform,
+        local_row_transform=local_row_transform,
         global_view_modes=global_view_modes,
         global_view_pool=global_view_pool,
         train_df=train_df,

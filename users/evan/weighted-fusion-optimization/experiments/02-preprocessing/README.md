@@ -7,11 +7,14 @@ This folder tracks preprocessing focused ablations.
 - `001-megadescriptor-tta-hflip-sweep`: tests embedding TTA variants (`tta-off`, `tta-hflip`, `tta-hflip-vflip`) using the A0 MegaDescriptor global-only setup.
 - `002-lynx-crop-black-ablation`: tests Lynx-only `crop_black` preprocessing against a raw control while holding the same A0 MegaDescriptor global-only setup.
 - `003-salamander-sam3-mask-crop-ablation`: tests Salamander-only SAM3 masked preprocessing across raw, direct masked resize, crop-to-mask square-pad, and full-frame square-pad variants.
-- `004-lizard-sam3-text-box-ablation`: tests Salamander-only SAM3 preprocessing (`sam3_mask_crop`) using the fixed `salamander-seg/01-masks` prompt/cleanup profile against a raw control.
+- `004-salamander-sam3-text-box-ablation`: tests Salamander-only SAM3 preprocessing (`sam3_mask_crop`) using the fixed `salamander-seg/01-masks` prompt/cleanup profile against a raw control.
 - `005-salamander-spot-baseline-comparison`: tests raw vs body vs spot local-mask variants for salamander local matching, anchored to the A0 MegaDescriptor Salamander baseline.
 - `006-salamander-aliked-body-score-ablation`: tests whether ALIKED body masking is being under-rewarded by raw match-count scoring by comparing raw/body x count/ratio variants.
+- `007-salamander-squarepad-local-ari-search`: tests the best non-TTA Salamander local variants on top of the winning `003` square-pad preprocessing base; the reviewed 5-fold non-TTA winner is `squarepad-body-aliked-ratio`.
+- `008-salamander-squarepad-tta-sweep`: tests `tta-off`, `tta-hflip`, `tta-vflip`, and `tta-hflip-vflip` on top of the `007` raw-ratio discovery branch; `007` later confirmed `squarepad-body-aliked-ratio` as the better non-TTA mean-ARI default.
+- `009-salamander-squarepad-body-tta-sweep`: tests `tta-off`, `tta-vflip`, and `tta-hflip` on top of the confirmed `007` body-ratio winner so the workspace can answer whether body-base TTA can beat the reviewed raw-base `008` `tta-vflip` default.
 
-Submit the SAM3 lizard ablation sweep with:
+Submit the SAM3 salamander ablation sweep with the current legacy path:
 
 ```bash
 sbatch experiments/02-preprocessing/004-lizard-sam3-text-box-ablation/train.sbatch

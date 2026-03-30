@@ -1,11 +1,11 @@
-# Results: 004-lizard-sam3-text-box-ablation
+# Results: 004-salamander-sam3-text-box-ablation
 
 **Date Completed**: pending
 **Author**: evan
 
 ## Summary
 
-Pending run.
+Pending rerun with the same non-preprocessing stack as `005` raw-local-control (`wt_aliked_lg` + `kornia_keynet_adalam`), so only Salamander preprocessing differs.
 
 **Verdict**: inconclusive
 
@@ -13,8 +13,8 @@ Pending run.
 
 | Setting | Salamander preprocessing mode | Runtime (s) | Salamander test clusters | Salamander test singletons | Salamander singleton rate | Largest cluster share | Weighted ARI | Weighted Pairwise F1 | Weighted BCubed F1 | Notes |
 |---------|-------------------------------|-------------|--------------------------|----------------------------|--------------------------|-----------------------|--------------|----------------------|--------------------|-------|
-| control-raw | `none` | pending | pending | pending | pending | pending | pending | pending | pending | A0 baseline replica |
-| lizard-sam3-mask-crop-text-box | `sam3_mask_crop` | pending | pending | pending | pending | pending | pending | pending | pending | SAM3 fixed `01-masks` profile on Salamander only |
+| control-raw | `none` | pending | pending | pending | pending | pending | pending | pending | pending | Raw control with the same local stack as experiment 005 |
+| salamander-sam3-mask-crop-text-box | `sam3_mask_crop` | pending | pending | pending | pending | pending | pending | pending | pending | SAM3 fixed `01-masks` profile on Salamander only |
 
 ## Analysis
 

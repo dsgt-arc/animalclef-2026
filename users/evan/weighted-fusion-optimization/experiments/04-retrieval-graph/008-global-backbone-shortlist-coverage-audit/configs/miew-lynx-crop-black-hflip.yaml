@@ -1,0 +1,52 @@
+experiment:
+  name: 008-shortlist-coverage-miew-lynx-crop-black-hflip
+  seed: 42
+data:
+  root_dir: ~/scratch/animalclef2026
+  datasets:
+  - LynxID2025
+  split_strategy: identity_group_kfold
+  cv_n_splits: 5
+  cv_fold_index: 0
+  nested_tuning: false
+preprocessing:
+  default_mode: none
+  dataset_modes:
+    LynxID2025: crop_black
+  multiview_modes: []
+  multiview_pool: average
+  orientation:
+    enabled: false
+global:
+  primary_model: miewid-msv3
+  secondary_model: null
+  tta_hflip: true
+  tta_vflip: false
+  resize_mode: stretch
+  resize_pad_fill: 0
+  miew_model_tag: conservationxlabs/miewid-msv3
+  miew_image_size: 440
+  batch_size: 64
+  num_workers: 4
+retrieval:
+  k: 300
+  b: 300
+  mutual_knn: true
+  rerank:
+    method: none
+    k1: 20
+    k2: 6
+    lambda_value: 0.3
+local:
+  skip_matching: true
+calibration:
+  method: none
+fusion:
+  method: equal_average
+clustering:
+  method: components
+runtime:
+  device: cuda
+logging:
+  save_dir: experiments/04-retrieval-graph/008-global-backbone-shortlist-coverage-audit/artifacts/miew-lynx-crop-black-hflip
+  wandb_project: null

@@ -141,6 +141,7 @@ def build_segmentation_transform(
         runtime_device=runtime_device,
         square_pad=square_pad,
         crop_before_square_pad=crop_before_square_pad,
+        dataset_name="SalamanderID2025",
     )
 
 

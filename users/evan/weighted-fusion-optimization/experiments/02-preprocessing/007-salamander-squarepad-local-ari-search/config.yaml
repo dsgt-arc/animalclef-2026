@@ -1,0 +1,111 @@
+experiment:
+  name: "007-salamander-squarepad-body-aliked-ratio"
+  seed: 42
+
+data:
+  root_dir: "~/scratch/animalclef2026"
+  datasets: ["SalamanderID2025"]
+  split_strategy: "identity_group_kfold"
+  cv_n_splits: 5
+  cv_fold_index: 0
+  nested_tuning: true
+  inner_cv_n_splits: 3
+  inner_cv_fold_index: 0
+  dataset_caps:
+    SalamanderID2025:
+      calib_max_per_id: 6
+      calib_max_total: 420
+      val_max_per_id: 6
+      val_max_total: 600
+
+preprocessing:
+  default_mode: "none"
+  dataset_modes:
+    SalamanderID2025: "sam3_masked_rgb_square_pad"
+  seg_backend: "sam3"
+  seg_device: "cuda"
+  seg_background_value: 0
+  seg_crop_margin_frac: 0.08
+  seg_min_mask_area_ratio: 0.0005
+
+global:
+  primary_model: "megadescriptor-l-384"
+  secondary_model: null
+  tta_hflip: false
+  tta_vflip: false
+  mega_model_name: "hf-hub:BVRA/MegaDescriptor-L-384"
+  mega_image_size: 384
+  batch_size: 64
+  num_workers: 0
+
+retrieval:
+  k: 50
+  b: 50
+  mutual_knn: true
+
+local:
+  skip_matching: false
+  wildlife_tools_channels: ["wt_aliked_lg"]
+  kornia_channels: []
+  enable_loftr: false
+  local_resize_long_edge: 384
+  local_max_kp: 1024
+  kornia_max_kp: 2048
+  pair_batch_size: 32
+  pair_num_workers: 0
+  count_thresholds: [0.3]
+  match_score_mode: "match_ratio"
+  gating:
+    enabled: false
+    low_threshold: 0.15
+    high_threshold: 0.85
+  salamander_spot:
+    enabled: true
+    datasets: ["SalamanderID2025"]
+    sam3_model_id: "facebook/sam3"
+    body_prompt: "salamander"
+    spot_prompt: "yellow spots"
+    body_instance_threshold: 0.4
+    body_mask_threshold: 0.4
+    spot_instance_threshold: 0.2
+    spot_mask_threshold: 0.2
+    body_open_kernel: 5
+    body_close_kernel: 7
+    body_blur_sigma: 3.0
+    spot_open_kernel: 3
+    spot_close_kernel: 5
+    spot_blur_sigma: 0.0
+    spot_min_area_ratio: 0.0002
+    spot_max_area_ratio: 0.05
+    spot_max_count: 80
+    geom_pair_dim: 128
+    geom_edge_dim: 96
+    cache_enabled: true
+    cache_subdir: "spot_cache"
+    local_mask_mode: "body"
+    run_spot_geometry: false
+    geometry_channels: ["spot_constellation", "spot_delaunay"]
+    run_spot_masked_wildlife: true
+    run_spot_masked_kornia: false
+
+calibration:
+  method: "none"
+  positive_pairs_per_id: 8
+  hard_negative_ratio: 0.5
+  min_pairs_per_channel: 50
+
+fusion:
+  method: "equal_average"
+  uncalibrated_local_normalization: "rank"
+  alpha_initial: 0.5
+
+clustering:
+  method: "components"
+  components_threshold_grid: [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.92, 0.94, 0.96]
+
+runtime:
+  device: "cuda"
+
+logging:
+  save_dir: "experiments/02-preprocessing/007-salamander-squarepad-local-ari-search/artifacts/squarepad-body-aliked-ratio"
+  wandb_project: null

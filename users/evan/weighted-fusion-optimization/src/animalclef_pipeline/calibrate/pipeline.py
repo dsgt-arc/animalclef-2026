@@ -5,7 +5,7 @@ from typing import Protocol
 
 import numpy as np
 
-from .isotonic import IsotonicCalibrator, fit_isotonic_from_pairs
+from .isotonic import IsotonicCalibrator, fit_isotonic_from_pairs, fit_isotonic_pchip_from_pairs
 from .platt import PlattCalibrator, fit_platt_from_pairs
 
 
@@ -13,13 +13,24 @@ class ScoreCalibrator(Protocol):
     def predict(self, scores: np.ndarray) -> np.ndarray: ...
 
 
-SUPPORTED_CALIBRATION_METHODS = {"isotonic", "platt", "sigmoid", "logistic", "none", "off", "disabled"}
+SUPPORTED_CALIBRATION_METHODS = {
+    "isotonic",
+    "isotonic_pchip",
+    "platt",
+    "sigmoid",
+    "logistic",
+    "none",
+    "off",
+    "disabled",
+}
 
 
 def normalize_calibration_method(method: str) -> str:
     m = str(method).strip().lower()
     if m in {"isotonic"}:
         return "isotonic"
+    if m in {"isotonic_pchip", "pchip", "isotonic-pchip"}:
+        return "isotonic_pchip"
     if m in {"platt", "sigmoid", "logistic"}:
         return "platt"
     if m in {"none", "off", "disabled"}:
@@ -42,6 +53,13 @@ def fit_calibrator_from_pairs(
         return None
     if resolved == "isotonic":
         return fit_isotonic_from_pairs(
+            scores_matrix=scores_matrix,
+            labels=labels,
+            pairs=pairs,
+            min_pairs=min_pairs,
+        )
+    if resolved == "isotonic_pchip":
+        return fit_isotonic_pchip_from_pairs(
             scores_matrix=scores_matrix,
             labels=labels,
             pairs=pairs,
@@ -151,6 +169,7 @@ __all__ = [
     "normalize_calibration_method",
     "sample_calibration_pairs",
     "fit_isotonic_from_pairs",
+    "fit_isotonic_pchip_from_pairs",
     "fit_platt_from_pairs",
     "fit_calibrator_from_pairs",
     "apply_calibrator",

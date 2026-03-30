@@ -1,0 +1,47 @@
+{
+  "batch": "2026-03-19-sal27-salamander-swap",
+  "date": "2026-03-19",
+  "competition": "animal-clef-2026",
+  "species_source_submission": "experiments/10-species-specialized/005-salamander-squarepad-all-keypoints-geometry-weighted/artifacts/fold_0/005-sal27-squarepad-allkeypoints-geom-agglo-linear-random-dirichlet-1024-sparse/submission.csv",
+  "species_source_metric": {
+    "dataset": "SalamanderID2025",
+    "metric": "ari_selected",
+    "value": 0.6144686091844505,
+    "scope": "outer fold 0"
+  },
+  "submissions": [
+    {
+      "name": "baseline-megadescriptor-plus-sal27-rd1024",
+      "base_submission": "experiments/01-baseline/001-baseline-megadescriptor/artifacts/submission.csv",
+      "merged_submission": "kaggle/animal-clef-2026/submissions/2026-03-19-sal27-salamander-swap/baseline-megadescriptor-plus-sal27-rd1024/submission.csv",
+      "kaggle_description": "baseline-mega + SAL27 salamander rd1024-sparse (2026-03-19)",
+      "kaggle_date": "2026-03-19 15:10:00",
+      "status": "SubmissionStatus.COMPLETE",
+      "previous_public_lb": 0.13270,
+      "public_lb": 0.23253,
+      "delta_public_lb": 0.09983
+    },
+    {
+      "name": "legacy-best-b300-plus-sal27-rd1024",
+      "base_submission": "experiments/_legacy/kaggle-submission-best-b300/submission.csv",
+      "merged_submission": "kaggle/animal-clef-2026/submissions/2026-03-19-sal27-salamander-swap/legacy-best-b300-plus-sal27-rd1024/submission.csv",
+      "kaggle_description": "best-b300 + SAL27 salamander rd1024-sparse (2026-03-19)",
+      "kaggle_date": "2026-03-19 15:10:00.543000",
+      "status": "SubmissionStatus.COMPLETE",
+      "previous_public_lb": 0.35151,
+      "public_lb": 0.37995,
+      "delta_public_lb": 0.02844
+    },
+    {
+      "name": "legacy-best-b300-plus-sal27-powell",
+      "base_submission": "experiments/_legacy/kaggle-submission-best-b300/submission.csv",
+      "merged_submission": "kaggle/animal-clef-2026/submissions/2026-03-19-sal27-salamander-swap/legacy-best-b300-plus-sal27-powell/submission.csv",
+      "kaggle_description": "best-b300 + SAL27 salamander powell (2026-03-19)",
+      "kaggle_date": "2026-03-19 15:14:22",
+      "status": "SubmissionStatus.COMPLETE",
+      "previous_public_lb": 0.35151,
+      "public_lb": 0.37579,
+      "delta_public_lb": 0.02428
+    }
+  ]
+}

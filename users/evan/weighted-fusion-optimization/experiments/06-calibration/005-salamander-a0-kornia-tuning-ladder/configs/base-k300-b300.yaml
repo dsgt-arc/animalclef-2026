@@ -1,0 +1,139 @@
+experiment:
+  name: 005-sal24-base
+  seed: 42
+
+data:
+  root_dir: ~/scratch/animalclef2026
+  datasets:
+  - SalamanderID2025
+  split_strategy: identity_group_kfold
+  cv_n_splits: 5
+  cv_fold_index: 0
+  nested_tuning: true
+  inner_cv_n_splits: 3
+  inner_cv_fold_index: 0
+  dataset_caps:
+    SalamanderID2025:
+      calib_max_per_id: 6
+      calib_max_total: 420
+      val_max_per_id: 6
+      val_max_total: 600
+
+preprocessing:
+  default_mode: none
+  seg_backend: sam3
+  seg_device: cuda
+  seg_background_value: 0
+  seg_crop_margin_frac: 0.08
+  seg_min_mask_area_ratio: 0.0005
+
+global:
+  primary_model: megadescriptor-l-384
+  secondary_model: null
+  tta_hflip: false
+  tta_vflip: false
+  mega_model_name: hf-hub:BVRA/MegaDescriptor-L-384
+  mega_image_size: 384
+  batch_size: 64
+  num_workers: 0
+
+retrieval:
+  k: 300
+  b: 300
+  mutual_knn: true
+
+local:
+  skip_matching: false
+  wildlife_tools_channels: []
+  kornia_channels:
+  - kornia_disk_lg
+  enable_loftr: false
+  local_resize_long_edge: 384
+  local_max_kp: 1024
+  kornia_max_kp: 2048
+  pair_batch_size: 256
+  pair_num_workers: 4
+  kornia:
+    lightglue_depth_confidence: 0.95
+    lightglue_width_confidence: 0.99
+    lightglue_filter_threshold: 0.10
+    lightglue_flash: true
+    lightglue_mp: false
+    lightglue_n_layers: null
+    lightglue_compile: false
+    lightglue_compile_mode: reduce-overhead
+    lightglue_compile_static_lengths:
+    - 256
+    - 512
+    - 768
+    - 1024
+    - 1280
+    - 1536
+    smnn_threshold: 0.95
+    adalam_area_ratio: 100.0
+    adalam_search_expansion: 4
+    adalam_ransac_iters: 128
+    adalam_min_inliers: 6
+    adalam_min_confidence: 200
+    adalam_orientation_difference_threshold: 30.0
+    adalam_scale_rate_threshold: 1.5
+    adalam_detected_scale_rate_threshold: 5.0
+    adalam_refit: true
+    adalam_force_seed_mnn: true
+  count_thresholds:
+  - 0.3
+  match_score_mode: matches
+  gating:
+    enabled: false
+    low_threshold: 0.15
+    high_threshold: 0.85
+  salamander_spot:
+    enabled: false
+    datasets:
+    - SalamanderID2025
+    run_spot_geometry: false
+    run_spot_masked_wildlife: false
+    run_spot_masked_kornia: false
+
+calibration:
+  method: platt
+  positive_pairs_per_id: 8
+  hard_negative_ratio: 0.5
+  min_pairs_per_channel: 100
+
+fusion:
+  method: equal_average
+  uncalibrated_local_normalization: none
+  alpha_initial: 0.5
+
+clustering:
+  method: components
+  components_threshold_grid:
+  - 0.05
+  - 0.1
+  - 0.15
+  - 0.2
+  - 0.25
+  - 0.3
+  - 0.35
+  - 0.4
+  - 0.45
+  - 0.5
+  - 0.55
+  - 0.6
+  - 0.65
+  - 0.7
+  - 0.75
+  - 0.8
+  - 0.85
+  - 0.9
+  - 0.92
+  - 0.94
+  - 0.96
+
+runtime:
+  device: cuda
+
+logging:
+  save_dir: experiments/06-calibration/005-salamander-a0-kornia-tuning-ladder/artifacts/runs/base
+  wandb_project: null

@@ -10,6 +10,8 @@ This directory contains research knowledge, experiments, and explorations. It is
 | **Concept** | `concepts/` | Explore ideas, hypotheses | Experiments |
 | **Experiment** | `experiments/<id>/` | Test hypothesis, record results | OpenSpec changes (maybe) |
 
+`docs/concepts/working-knowledge.md` is the shared living summary for "what we currently know" from experiments. Use it for best-known settings, invalidated assumptions, and conclusions that should be easy to revisit later.
+
 ## docs/ vs openspec/
 
 | Dimension | `docs/` | `openspec/` |

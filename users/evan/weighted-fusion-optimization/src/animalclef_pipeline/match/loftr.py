@@ -12,6 +12,7 @@ def build_wildlife_loftr_matcher(
     batch_size: int,
     num_workers: int,
     count_thresholds: Sequence[float],
+    confidence_features: Sequence[str] | None = None,
     pretrained: str = "outdoor",
     init_threshold: float = 0.2,
     apply_fine: bool = False,
@@ -19,7 +20,10 @@ def build_wildlife_loftr_matcher(
 ) -> Any:
     from wildlife_tools.similarity import MatchLOFTR
 
-    effective_collector = collector or build_wildlife_counts_collector(count_thresholds)
+    effective_collector = collector or build_wildlife_counts_collector(
+        count_thresholds,
+        confidence_features=confidence_features,
+    )
     return MatchLOFTR(
         pretrained=str(pretrained),
         init_threshold=float(init_threshold),

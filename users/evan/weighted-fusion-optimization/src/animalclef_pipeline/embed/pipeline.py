@@ -226,6 +226,7 @@ def compute_global_similarity(
     pipes: list[GlobalPipeline],
     weights: list[float] | None = None,
     pre_transform: object | None = None,
+    row_transform: object | None = None,
 ) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     if not pipes:
         raise ValueError("At least one global pipeline is required")
@@ -268,7 +269,13 @@ def compute_global_similarity(
         emb_sum: np.ndarray | None = None
         for p in view_pipes:
             transform = compose_image_transforms(pre_transform, p.base_transform)
-            ds = make_image_dataset(meta_df, root=root, transform=transform, load_label=True)
+            ds = make_image_dataset(
+                meta_df,
+                root=root,
+                transform=transform,
+                load_label=True,
+                row_transform=row_transform,
+            )
             raw_emb = _run_extractor_with_safe_workers(
                 p.extractor,
                 ds,

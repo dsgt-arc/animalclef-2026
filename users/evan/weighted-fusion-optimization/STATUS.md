@@ -1,0 +1,459 @@
+# STATUS
+
+Last updated: 2026-03-23
+
+## Active Work
+
+- Launched higher-`B` retrieval reruns for the current best shortlist config per species on 2026-03-23:
+  - patched [experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/scripts/run_shortlist_coverage_audit.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/scripts/run_shortlist_coverage_audit.py) so requested `--b-values` propagate into `summary.json`, `summary_table.csv`, and `summary.md` instead of only surfacing the old fixed `10 / 100 / 300` reporting points
+  - added Salamander-only raw control config [salamander-miew-raw.yaml](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/configs/salamander-miew-raw.yaml) so the current best raw `miewid-msv3` Salamander retrieval profile can be rerun without re-running Lynx and SeaTurtle
+  - submitted three one-GPU high-`B` jobs with `B = 10, 20, 50, 100, 300, 500, 1000, 1500` into fresh artifact roots:
+    - `28758` Salamander raw `miewid-msv3` -> [artifacts/salamander-miew-raw-b1500](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/artifacts/salamander-miew-raw-b1500)
+    - `28759` Lynx `miewid-msv3 + crop_black + hflip` -> [artifacts/lynx-miew-cropblack-hflip-b1500](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/artifacts/lynx-miew-cropblack-hflip-b1500)
+    - `28760` SeaTurtle dual `similarity_fuse` -> [artifacts/seaturtle-dual-simfuse-raw-b1500](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/artifacts/seaturtle-dual-simfuse-raw-b1500)
+  - immediate queue check after submission showed all three jobs start on `node81`, `node02`, and `node03`
+  - status check later on 2026-03-23: `28758` completed in `00:03:24`, `28759` completed in `00:04:28`, and `28760` remains running on `node03`; the completed Salamander and Lynx runs wrote `summary.json`, `_status/final.json`, and `_status/done.ok`
+
+- Materialized `RET-08`: [experiments/04-retrieval-graph/015-alpha-query-expansion-shortlist-audit](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/015-alpha-query-expansion-shortlist-audit)
+  - experiment-local shortlist audit to compare matched no-QE retrieval against alpha-query-expansion variants on the current best species-specific retrieval branches without changing `src/`
+  - added standalone harness [run_alphaqe_shortlist_audit.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/015-alpha-query-expansion-shortlist-audit/scripts/run_alphaqe_shortlist_audit.py), three pinned configs, `train.sbatch`, proposal/results shells, and literature note [alpha-query-expansion-radenovic-2019.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/docs/references/literature/retrieval/alpha-query-expansion-radenovic-2019.md)
+  - the harness evaluates baseline plus `alphaqe_a{alpha}_n{topn}` variants from the same extracted embeddings, supports optional `--qe-min-top1-score` gating, and reports dynamic `B` budgets through `1500` in `summary.json`, `summary_table.csv`, and `summary.md`
+  - initial defaults are `alpha=2.0` with `topn in {5, 10}` on Salamander raw `miewid-msv3`, Lynx `miewid-msv3 + crop_black + hflip`, and SeaTurtle dual `similarity_fuse`
+  - verification: the standalone script passes `python3 -m py_compile` and the launcher passes `bash -n`; launched array `28761` on `2026-03-23 15:21 EDT` with default `alpha=2.0`, `topn in {5, 10}`, and no top-1 gate
+  - current tasks: `28761_0` Salamander raw `miewid-msv3` on `node81`, `28761_1` Lynx `miewid-msv3 + crop_black + hflip` on `node02`, and `28761_2` SeaTurtle dual `similarity_fuse` on `node03`; all were `RUNNING` on the first queue check
+  - final status on 2026-03-23: `28761_0` completed in `00:02:54` on `node81`, `28761_1` completed in `00:04:37` on `node02`, and `28761_2` completed in `00:09:05` on `node03`; all three wrote `summary.json` plus `_status/done.ok`
+
+- Materialized `RET-07`: [experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit)
+  - Salamander-only retrieval audit comparing NxN `MambaGlue` and `JamMa` pair scoring against the matched `megadescriptor-l-384 + sam3_masked_rgb_square_pad + tta_vflip` control at `B=300`
+  - added experiment-local harness [run_matcher_shortlist_audit.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/scripts/run_matcher_shortlist_audit.py), three configs, launcher, proposal/results shells, and literature notes [mambaglue.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/docs/references/literature/retrieval/mambaglue.md) plus [jamma.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/docs/references/literature/retrieval/jamma.md)
+  - the harness reuses the shared shortlist-audit metrics, writes `summary.json` / `summary_table.csv` / `summary.md`, records runtime, and emits added-true-pair CSVs versus the global control
+  - cloned upstream repos into [tools/MambaGlue](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/tools/MambaGlue) and [tools/JamMa](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/tools/JamMa), downloaded release checkpoints into [tools/checkpoints](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/tools/checkpoints), and patched the harness to use released-weight loading plus JamMa's demo-style inference wrapper
+  - installed the shared matcher dependency `mamba-ssm==2.3.1` into the workspace `.venv` by loading `module load nvhpc-hpcx-cuda12/25.7`, setting `CUDA_HOME=/opt/nvidia/hpc_sdk/Linux_x86_64/25.7/cuda/12.9`, and building with `pip install --no-build-isolation --no-deps mamba-ssm`
+  - launcher now loads the NVIDIA HPC SDK CUDA module inside SLURM, seeds the JamMa ConvNeXt checkpoint into `TORCH_HOME/hub/checkpoints`, and accepts `RUN_DIR_SUFFIX` so retries can write to fresh artifact roots
+  - patched a live MambaGlue adapter bug after launch discovery: the matcher expects nested `image0` / `image1` payloads, not the original flat dict
+  - first launch wave findings:
+    - `28626_1` initial MambaGlue launch failed before Python startup because two concurrent tasks raced while seeding the same JamMa backbone cache file
+    - `28626_2`, `28632_1`, and `28637_1` all reached Salamander preprocessing but failed during SAM3 prompt scoring with `RuntimeError: CUDA error: CUBLAS_STATUS_INVALID_VALUE ... cublasSgemmStridedBatched(...)`
+    - retry `28637_1` confirmed the first robustness patch worked partially: cached `vision_embeds` failures now retry the slower full forward path, but the full forward path can still fail on the same image
+  - patched [src/animalclef_pipeline/preprocess/segment.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/src/animalclef_pipeline/preprocess/segment.py) twice for `RET-07` robustness:
+    - SAM3 cached-vision prompt sweeps now retry without cached `vision_embeds` if the fast path throws
+    - if SAM3 still fails on an image, preprocessing now warns once and falls back to the unmasked RGB image (with square-pad preserved when requested) instead of aborting the whole run
+  - launched fresh clean reruns under `-retry2` so control and both matcher branches use the same non-fatal SAM3 behavior, then stopped the array once the environment failure proved broader than a single branch:
+    - `28639_0` global-control `-retry2` failed on `node01`
+    - `28639_1` MambaGlue `-retry2` failed on `node41`
+    - `28639_2` JamMa `retry2` was canceled after `28639_1` reproduced the same pre-matcher CUDA failure
+  - `28639_0` showed that the SAM3 exceptions are now non-fatal at the preprocessing step, but the same process later still dies with `CUBLAS_STATUS_INVALID_VALUE`; `28639_1` reproduced that pattern on a different node and failed inside the MegaDescriptor Swin attention stack after the earlier SAM3 warning
+  - current blocker: the `RET-07` environment is not yet stable enough to complete Salamander `sam3_masked_rgb_square_pad` retrieval jobs once a SAM3 CUDA error has occurred in-process, so the NxN matcher comparison is implemented but not yet successfully executed end-to-end
+  - cleanup and containment update on 2026-03-21:
+    - reverted the temporary `RET-07` SAM3 fallback from [src/animalclef_pipeline/preprocess/segment.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/src/animalclef_pipeline/preprocess/segment.py) so unvalidated recovery logic does not stay in `src/`
+    - cleaned the stale pre-fix artifact dirs from [012-salamander-spot-shortlist-audit](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/012-salamander-spot-shortlist-audit) and the stale early/canceled output dirs from [014-salamander-mamba-jamma-shortlist-audit](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit); the older `RET-07` failure roots and logs were later compacted again on 2026-03-22 after the `28721` rerun established the remaining blocker
+    - repaired the successful `RET-05` rerun status bundles so the `summary.json` paths are recorded and retrieval-only runs no longer incorrectly expect `submission.csv` or the standard experiment registry
+    - updated [013-salamander-xfeat-preproc-threshold-sweep/results.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/013-salamander-xfeat-preproc-threshold-sweep/results.md) and [014-salamander-mamba-jamma-shortlist-audit/results.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/results.md) with the actual failure modes and the experiment-local fix path
+  - experiment-local remediation now checked in on 2026-03-21:
+    - patched [010-xfeat-shortlist-augmentation-audit/scripts/run_xfeat_shortlist_audit.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit/scripts/run_xfeat_shortlist_audit.py) to use exact chunked mutual-NN counting instead of materializing the full `K x K` cosine tensor, and added an internal safety cap on effective pair-batch size
+    - reduced the checked-in XFeat sweep configs in [010-xfeat-shortlist-augmentation-audit/configs](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit/configs) and [013-salamander-xfeat-preproc-threshold-sweep/configs](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/013-salamander-xfeat-preproc-threshold-sweep/configs) to `pair_batch_size: 32` with `pair_similarity_chunk_size: 128`
+    - added an experiment-local preprocessing cache workflow for `RET-07`: [build_preprocessed_cache.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/scripts/build_preprocessed_cache.py), [preprocessed_cache_utils.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/scripts/preprocessed_cache_utils.py), and the updated [train.sbatch](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/train.sbatch)
+    - the `RET-07` launcher now builds the preprocessing cache in a separate process and uses `PREPROCESS_SEG_DEVICE=cpu` by default for the cache-building step, keeping the workaround outside `src/`
+    - 2026-03-22 follow-up fix: [run_matcher_shortlist_audit.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/scripts/run_matcher_shortlist_audit.py), [train.sbatch](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/train.sbatch), and [salamander-mega-squarepad-vflip-jamma.yaml](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/configs/salamander-mega-squarepad-vflip-jamma.yaml) now reuse the task-0 global-control artifacts for matcher branches, allow matcher tasks to run under `MATCHER_PYTHON`, default JamMa to the upstream `outdoor/test.py` + `megadepth_test_1500.py` config pair, and install an experiment-local Lightning-profiler shim so JamMa no longer needs `pytorch_lightning` just to import the demo wrapper
+  - 2026-03-22 rerun launch: patched [train.sbatch](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/train.sbatch) again so task `1` can use `MAMBAGLUE_PYTHON` and task `2` can use `JAMMA_PYTHON` independently; built scratch env `/scratch/esmit61/animalclef-2026/envs/matcher-py38` with Python `3.8.20`, Torch `2.1.0+cu118`, and `mamba-ssm==2.0.3`; smoke-tested the patched audit harness plus both upstream matcher imports; and submitted rerun array `28682` with `RUN_DIR_SUFFIX=-py38fix1`
+    - post-launch outcome on 2026-03-22: all three `28682_*` tasks failed, but the root cause changed from the older CUDA instability to a launcher race around the shared preprocessing cache
+    - `28682_1` started a few seconds before task `0`, acquired the cache lock, and spent `15193.63` seconds building [preprocessed-salamander-squarepad](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/preprocessed-salamander-squarepad)
+    - `28682_0` then failed with `TimeoutError: Timed out waiting for preprocessing cache lock` because [preprocessed_cache_utils.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/scripts/preprocessed_cache_utils.py) caps the lock wait at `14400` seconds
+    - `28682_1` and `28682_2` then failed only because [train.sbatch](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/train.sbatch) blocks matcher branches on a successful task-`0` control run; both logs end with `Control run failed: ...global-py38fix1`
+    - current blocker is now experiment-local launcher coordination: only task `0` should build the cache, or the cache-lock timeout must be raised beyond the observed build time before the dedicated matcher env rerun is meaningful
+  - 2026-03-22 launcher fix + rerun:
+    - patched [train.sbatch](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/train.sbatch) so only task `0` runs [build_preprocessed_cache.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/scripts/build_preprocessed_cache.py), while tasks `1` and `2` wait for cache readiness and then for the control run
+    - verified the patched launcher with `bash -n`
+    - submitted fresh rerun array `28721` with `RUN_DIR_SUFFIX=-cachefix1` targeting [salamander-mega-squarepad-vflip-global-cachefix1](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/salamander-mega-squarepad-vflip-global-cachefix1), [salamander-mega-squarepad-vflip-mambaglue-cachefix1](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/salamander-mega-squarepad-vflip-mambaglue-cachefix1), and [salamander-mega-squarepad-vflip-jamma-cachefix1](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/salamander-mega-squarepad-vflip-jamma-cachefix1)
+    - post-launch outcome on 2026-03-22: all three `28721_*` tasks failed (`28721_0` on `node41` after `00:03:05`, `28721_1` on `node81` after `00:03:06`, `28721_2` on `node41` after `00:00:08`)
+    - [slurm-28721_0.out](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/slurm-28721_0.out) confirms the cache-fix path is live: `Preprocessed cache already ready ...`, so task `0` reused the existing [preprocessed-salamander-squarepad](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/preprocessed-salamander-squarepad) cache instead of racing on the build lock
+    - `28721_0` then failed in [slurm-28721_0.err](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/slurm-28721_0.err) with the same `RuntimeError: CUDA error: CUBLAS_STATUS_INVALID_VALUE ... cublasSgemmStridedBatched(...)`, now inside MegaDescriptor Swin attention during the control similarity computation
+    - `28721_1` and `28721_2` did not surface matcher-runtime errors; [slurm-28721_1.err](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/slurm-28721_1.err) and [slurm-28721_2.err](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/slurm-28721_2.err) both end with `Control run failed: ...global-cachefix1`
+    - current blocker is back on the matched global-control path, not the preprocessing-cache race: the dedicated matcher env and cache-ready launcher logic now behave as intended, but the Salamander control still crashes before NxN matcher scoring starts
+  - cleanup update on 2026-03-22: removed the superseded `-retry2` and `-py38fix1` failed roots plus the older pre-`28721` SLURM logs; retained only [preprocessed-salamander-squarepad](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/preprocessed-salamander-squarepad), the three `*-cachefix1` status roots, and [slurm-28721_0.err](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/slurm-28721_0.err) through [slurm-28721_2.err](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/slurm-28721_2.err) for current forensics
+    - verification on 2026-03-22: `python3 -m py_compile` passed for the patched harness, `bash -n` passed for the launcher, and a direct `_build_jamma_runtime_config(..., merge_mode='main_and_data')` probe resolved `match_coarse.thr=0.2`, `fine.thr=0.1`, and `data_image_long_edge=832` from the upstream JamMa repo files
+  - 2026-03-22 runtime-isolation fix:
+    - saved runtime note [ret07-matcher-runtime-isolation.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/docs/references/literature/runtime/ret07-matcher-runtime-isolation.md) after reviewing PyTorch CUDA-wheel docs plus the upstream MambaGlue and JamMa runtime requirements
+    - patched [train.sbatch](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/train.sbatch) again so task `0` restores the plain workspace runtime (`LD_LIBRARY_PATH` cleared, no forced CUDA 12.9 userspace), while tasks `1` and `2` still load `nvhpc-hpcx-cuda12/25.7` for the dedicated matcher env
+    - verification smoke job `28728_0` (`RUN_DIR_SUFFIX=-runtimefixsmoke2`, `AUDIT_LIMIT_ITEMS=8`) completed on `node02` in `00:05:11`; it built the subset cache, wrote [summary.json](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/salamander-mega-squarepad-vflip-global-runtimefixsmoke2/summary.json), and exited `0:0`, confirming the control path runs cleanly under the isolated workspace runtime
+    - submitted full rerun array `28729` with `RUN_DIR_SUFFIX=-runtimefix1` plus `MAMBAGLUE_PYTHON=/scratch/esmit61/animalclef-2026/envs/matcher-py38/bin/python` and `JAMMA_PYTHON=/scratch/esmit61/animalclef-2026/envs/matcher-py38/bin/python`
+    - full control `28729_0` completed cleanly and wrote [summary.json](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/salamander-mega-squarepad-vflip-global-runtimefix1/summary.json) plus [_status/done.ok](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/salamander-mega-squarepad-vflip-global-runtimefix1/_status/done.ok), invalidating the older `28721` control crash for the current launcher revision
+    - `28729_1` and `28729_2` then exposed matcher-local issues instead of control failure: missing `wildlife_datasets` imports during cached-data reuse, later narrowed to a MambaGlue Python-version/runtime split (`28732_1`) and a JamMa tensor-truthiness bug in `_parse_match_output()` (`28732_2`)
+    - patched [run_matcher_shortlist_audit.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/scripts/run_matcher_shortlist_audit.py) to skip unnecessary metadata loading when reusing control artifacts, fix the JamMa tensor parser, emulate `wildlife-tools` dataset metadata for MambaGlue extraction, unwrap `FeatureDataset` outputs correctly, and instantiate/load MambaGlue weights without the upstream hard-coded `checkpoint_best.tar` assumption
+    - patched [train.sbatch](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/train.sbatch) again so MambaGlue can stay on the workspace runtime (`MAMBAGLUE_RUNTIME_MODE=workspace`) while JamMa continues to use the dedicated Python 3.8 matcher env
+    - MambaGlue smoke `28737_1` under `RUN_DIR_SUFFIX=-runtimefix5smoke` completed end-to-end and wrote [summary_table.csv](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/salamander-mega-squarepad-vflip-mambaglue-runtimefix5smoke/summary_table.csv)
+    - JamMa smoke `28739_2` under `RUN_DIR_SUFFIX=-runtimefix4smoke` completed end-to-end and wrote [summary_table.csv](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/salamander-mega-squarepad-vflip-jamma-runtimefix4smoke/summary_table.csv)
+    - latest full matcher state:
+      - MambaGlue `28738_1` -> [salamander-mega-squarepad-vflip-mambaglue-runtimefix6](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/salamander-mega-squarepad-vflip-mambaglue-runtimefix6); completed on 2026-03-22 in `03:48:48`, wrote `summary.json`, and underperformed the global control at `B=300` (`one_way_pair_recall`: `0.1040` raw, `0.4150` with RRF, vs `0.4521` control)
+      - JamMa `28734_2` -> [salamander-mega-squarepad-vflip-jamma-runtimefix3](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/014-salamander-mamba-jamma-shortlist-audit/artifacts/salamander-mega-squarepad-vflip-jamma-runtimefix3); smoke `28739_2` validated the code path, but the long full run was canceled on 2026-03-23 at user request while still in full NxN scoring
+  - verification complete: `python3 -m py_compile` passed for the new script, `bash -n` passed for the new launcher, and all three new YAML configs parse with `yaml.safe_load`
+
+- Materialized `RET-04` and `RET-05` on 2026-03-21 to test shortlist-recall ideas outside the production pipeline first:
+  - added [011-tiled-global-shortlist-audit](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/011-tiled-global-shortlist-audit) with experiment-local tiled-global retrieval auditing for Lynx, Salamander, and SeaTurtle
+  - added [012-salamander-spot-shortlist-audit](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/012-salamander-spot-shortlist-audit) to test whether Salamander spot geometry or spot-masked global retrieval adds true pairs beyond the current control at `B=300`
+  - factored shared evaluation helpers into [experiments/04-retrieval-graph/_shortlist_audit_utils.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/_shortlist_audit_utils.py), saved the literature review note [2026-03-21-shortlist-recall-tiling-and-spot-pattern-review.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/docs/references/deep-research/2026-03-21-shortlist-recall-tiling-and-spot-pattern-review.md), and updated [docs/experiments/backlog.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/docs/experiments/backlog.md)
+  - verification so far: both new scripts pass `python3 -m py_compile`, and both launchers now use the standard scratch/status contract and pass `bash -n`
+  - launched the initial `B=300` screen on 2026-03-21:
+    - `28610` -> [011-tiled-global-shortlist-audit/artifacts/salamander-miew-squarepad-rrf-2x2-o025-center](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/011-tiled-global-shortlist-audit/artifacts/salamander-miew-squarepad-rrf-2x2-o025-center) (`FAILED` after final summary serialization on `node81`)
+    - `28611` -> [012-salamander-spot-shortlist-audit/artifacts/salamander-miew-squarepad-geometry-rrf-both](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/012-salamander-spot-shortlist-audit/artifacts/salamander-miew-squarepad-geometry-rrf-both) (`FAILED` after final summary serialization on `node81`)
+    - `28612` -> [012-salamander-spot-shortlist-audit/artifacts/salamander-miew-squarepad-spot-global-rrf](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/012-salamander-spot-shortlist-audit/artifacts/salamander-miew-squarepad-spot-global-rrf) (`FAILED` after final summary serialization on `node01`)
+  - reviewed `RET-04` on 2026-03-21 and found the same late reporting bug as `RET-05`, not a retrieval/model failure:
+    - `28610` finished the expensive Salamander `2x2` centered audit and wrote per-dataset artifacts plus `summary_table.csv`, then died at `summary.json` emission with `TypeError: Object of type ndarray is not JSON serializable`
+    - partial `28610` result was promising but small: `mAP@300` `0.2128 -> 0.2162`, one-way `R@300` `0.4860 -> 0.4934`, mutual `R@300` `0.4169 -> 0.4297`, and `54` added true pairs versus control, so treat it as non-decision-ready until the clean reruns finish
+    - patched [011-tiled-global-shortlist-audit/train.sbatch](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/011-tiled-global-shortlist-audit/train.sbatch) to expose explicit centered `2x2` and `3x3` RRF presets, deleted the stale `011` artifact tree, and relaunched clean reruns:
+      - `28633_0` -> [011-tiled-global-shortlist-audit/artifacts/salamander-miew-squarepad-rrf-2x2-o025-center](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/011-tiled-global-shortlist-audit/artifacts/salamander-miew-squarepad-rrf-2x2-o025-center) (`RUNNING` on `node41`)
+      - `28633_1` -> [011-tiled-global-shortlist-audit/artifacts/salamander-miew-squarepad-rrf-3x3-o025-center](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/011-tiled-global-shortlist-audit/artifacts/salamander-miew-squarepad-rrf-3x3-o025-center) (`RUNNING` on `node81`)
+  - reviewed `RET-05` on 2026-03-21 and confirmed the initial `28611` / `28612` failure was only a late reporting bug:
+    - both initial runs finished the expensive audit pass and wrote per-dataset artifacts plus `summary_table.csv`, then died at `summary.json` emission with `TypeError: Object of type ndarray is not JSON serializable`
+    - patched shared helper [experiments/04-retrieval-graph/_shortlist_audit_utils.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/_shortlist_audit_utils.py) to recursively convert NumPy / `Path` values before `json.dumps`, added regression test [tests/test_shortlist_audit_utils.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/tests/test_shortlist_audit_utils.py), and re-verified with `python3 -m py_compile` plus `python3 tests/test_shortlist_audit_utils.py`
+    - clean reruns `28623` and `28624` both completed and [results.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/012-salamander-spot-shortlist-audit/results.md) is now updated
+    - outcome: `geometry_rrf` is a clear negative retrieval branch (`R@300 0.4778` vs control `0.4847`, `mAP@300 0.1084`), while `spot_global_rrf` is a small positive challenger (`R@300 0.4915`, `mAP@300 0.2185`) worth at most one narrow downstream check
+
+- Materialized `RET-06`: [experiments/04-retrieval-graph/013-salamander-xfeat-preproc-threshold-sweep](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/013-salamander-xfeat-preproc-threshold-sweep)
+  - Salamander-only retrieval follow-up to the XFeat domain-gap discussion
+  - fixed `B=300` and reuses the RET-03 audit script with one control plus six XFeat variants
+  - matrix tests tighter `seg_crop_margin_frac=0.02`, `sam3_mask_crop_square_pad`, `dense_multiscale=false`, and lower `mnn_min_cossim` values `0.70` / `0.65`
+  - proposal, pending results shell, configs, and launcher are written and launched as array job `28607`
+  - `28607_0` and `28607_1` started immediately on `node41` and `node81`; `28607_[2-6]` are queued behind the `%2` array limit
+
+- Relaunched `RET-03` on 2026-03-21 with the requested lower XFeat pair batch after the reviewed `2048`-batch OOM:
+  - the prior high-detail rerun established that `pair_batch_size=2048` and `top_k=4096` force a roughly `128 GiB` `torch.bmm` allocation in [run_xfeat_shortlist_audit.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit/scripts/run_xfeat_shortlist_audit.py)
+  - patched the three XFeat configs to keep `top_k=4096` but lower `pair_batch_size` to `256`
+  - cleared the old [artifacts/](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit/artifacts) tree before launch so the next review sees only fresh outputs
+  - verified the edited YAMLs parse cleanly with the intended `4096 / 256` setting
+  - relaunched the six-task array as job `28628`; `28628_0` and `28628_1` are running on `node41` and `node81`, while `28628_[2-5]` are queued behind the `%2` array limit
+  - [results.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit/results.md) is reset to `pending` until the fresh rerun finishes
+
+- Reviewed `RET-02` on 2026-03-21 and updated [results.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/results.md):
+  - dual `similarity_fuse` is a clear shortlist-coverage win only for `SeaTurtleID2022` and should advance only as a SeaTurtle-only downstream ARI challenger
+  - `LynxID2025` and `SalamanderID2025` still keep single-model `miewid-msv3` as the retrieval control
+  - dual `concat` tracks the Mega control almost exactly across species and is now treated as a rejected combination rule unless the concat definition changes materially
+
+- Saved external review context note [sklearn-agglomerative-connectivity-warning.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/docs/references/literature/animal-reid-general/sklearn-agglomerative-connectivity-warning.md) to capture the remaining `agglo` connectivity-risk finding from the 2026-03-20 `src/` review.
+
+- Patched `RET-02` shortlist audit concat handling on 2026-03-20: [run_shortlist_coverage_audit.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/scripts/run_shortlist_coverage_audit.py) now unwraps `FeatureDataset` / tensor / dict / tuple-like extractor outputs before `np.asarray`, matching [src/animalclef_pipeline/embed/pipeline.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/src/animalclef_pipeline/embed/pipeline.py); this fixes the RET-02 `concat` failure (`ValueError: setting an array element with a sequence`) from array job `28557`.
+- Verification / cleanup for the RET-02 fix: `python3 -m py_compile` passed, an AST-based helper check confirmed wrapped tuple outputs coerce to `(n, d)` `float32`, `squeue -j 28557` showed no active job, and stale contents under [artifacts/](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/artifacts) were removed for a clean rerun.
+- Relaunched `RET-02` on 2026-03-20 17:02 EDT as array job `28569`; the fixed rerun has now completed and is reviewed in [results.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/results.md).
+
+- Patched two review-discovered `src/` issues on 2026-03-20:
+  - learned `logistic` / `xgboost` fusion now preserves global similarity for unscored off-shortlist pairs instead of writing implicit zero-similarity edges
+  - validation diagnostics now separate held-out backend ARI from fit-split tuning score via `clustering_tuning_score` and `ari_<backend>_tuning_score`
+  - added regression coverage in `tests/test_linear_fusion_optimizers.py` and new `tests/test_validation_metric_reporting.py`
+  - verification: `PYTHONPATH=src python -m unittest tests.test_retrieval_rerank tests.test_linear_fusion_optimizers tests.test_local_channel_validation tests.test_orientation_canonicalization tests.test_segmentation_prompts tests.test_validation_metric_reporting`
+
+- Materialized `RET-01`: [experiments/04-retrieval-graph/008-global-backbone-shortlist-coverage-audit](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/008-global-backbone-shortlist-coverage-audit)
+- Scope:
+  - retrieval-only global-backbone audit for `MegaDescriptor` and `MiewID`
+  - evaluates labeled `SalamanderID2025`, `LynxID2025`, and `SeaTurtleID2022`
+  - measures directed precision-recall through top-`300`
+  - measures one-way versus mutual same-ID shortlist pair precision / recall at `B = 10, 20, 50, 100, 300`
+  - reports `mAP@10`, `mAP@100`, `mAP@300`, mean query recall, and missing true-pair CSVs at `B = 300`
+  - defaults to `full_labeled_train` for coverage auditing, with optional `pipeline_val` mode for exact clustering-fold comparability
+- Added files:
+  - [proposal.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/008-global-backbone-shortlist-coverage-audit/proposal.md)
+  - [results.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/008-global-backbone-shortlist-coverage-audit/results.md)
+  - [megadescriptor.yaml](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/008-global-backbone-shortlist-coverage-audit/configs/megadescriptor.yaml)
+  - [miew.yaml](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/008-global-backbone-shortlist-coverage-audit/configs/miew.yaml)
+  - [run_shortlist_coverage_audit.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/008-global-backbone-shortlist-coverage-audit/scripts/run_shortlist_coverage_audit.py)
+  - [train.sbatch](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/008-global-backbone-shortlist-coverage-audit/train.sbatch)
+- Launch state:
+  - submitted array job `28544` on 2026-03-20 12:58 EDT
+  - task `28544_0`: `megadescriptor.yaml`
+  - task `28544_1`: `miew.yaml`
+- Review outcome:
+  - both RET-01 array tasks completed cleanly on 2026-03-20 and [results.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/008-global-backbone-shortlist-coverage-audit/results.md) is now updated
+  - `MiewID` wins Lynx and Salamander shortlist coverage at every audited `B`, while `MegaDescriptor` keeps the best SeaTurtle pair coverage at `B=300`
+  - decision: keep `MiewID` as the Lynx backbone control, keep `MegaDescriptor` as the SeaTurtle control, and treat Salamander `MiewID` as a downstream challenger only
+  - do not change shortlist policy based only on mutual-pruning gaps; Lynx and Salamander still need stronger one-way retrieval recall first
+- Phase-2 expansion:
+  - materialized 10 new RET-01 configs: Salamander-only `sam3_masked_rgb_square_pad + tta_vflip` for both backbones, plus Lynx-only `crop_black` / `vflip` / `hflip` / `hflip+vflip` sweeps for both backbones
+  - `train.sbatch` now targets only the new preprocessing matrix at `%4` concurrency; the original two cross-species baseline artifacts remain the reviewed phase-1 reference
+  - verification passed for the new matrix: `bash -n` on the launcher, `py_compile` on `run_shortlist_coverage_audit.py`, and config-schema validation for all 10 new YAMLs
+  - phase-2 array job `28547` completed cleanly on 2026-03-20; tasks `28547_0` through `28547_9` all exited `0:0`
+  - phase-2 review is now written into [results.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/008-global-backbone-shortlist-coverage-audit/results.md): the phase-1 Lynx control already used `crop_black`, `miewid-msv3 + hflip` is the strongest tested crop-black Lynx retrieval variant, `vflip` hurts the `MiewID` Lynx branch, and the tested Salamander `sam3_masked_rgb_square_pad + tta_vflip` combo helps Mega modestly but regresses Miew
+  - no working-knowledge promotion was made from phase-2 because the Lynx sweep never compares against raw standalone `MiewID`, and the Salamander follow-up confounds preprocessing with `vflip`
+- Materialized `RET-02`: [experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit)
+- Scope:
+  - retrieval-only follow-up to RET-01 for dual-global MegaDescriptor + Miew combination policy
+  - compares single-model controls vs dual-model `similarity_fuse` vs dual-model `concat`
+  - uses species-specific preprocessing fixtures: Salamander `sam3_masked_rgb_square_pad`, Lynx `crop_black + hflip`, SeaTurtle raw
+  - records the same shortlist metrics as RET-01: same-ID pair recall / precision by `B`, `mAP@10/100/300`, mean query recall, and missing-pair CSVs
+- Added files:
+  - [proposal.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/proposal.md)
+  - [results.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/results.md)
+  - [train.sbatch](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/train.sbatch)
+  - [run_shortlist_coverage_audit.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/scripts/run_shortlist_coverage_audit.py)
+  - [configs/](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/configs)
+- Verification:
+  - new audit script passes `python3 -m py_compile`
+  - launcher passes `bash -n`
+  - all 12 configs load and validate through `load_config`
+  - the sweep is ready to compare `megadescriptor-l-384`, `miewid-msv3`, dual `similarity_fuse`, and dual `concat` under the pinned species-specific preprocessing fixtures
+- Launch state:
+  - first submission `28557` on 2026-03-20 16:31 EDT exposed the fixed experiment-local embedding coercion bug in the `concat` branch
+  - stale `artifacts/` contents from the failed launch were cleaned before rerun
+  - rerun submitted as array job `28569` on 2026-03-20 17:02 EDT
+  - all 12 rerun tasks completed cleanly from the fixed script and [results.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/009-dual-global-combination-shortlist-audit/results.md) is now updated
+- Review outcome:
+  - `SeaTurtleID2022`: dual `similarity_fuse` beat both single-model controls at every audited `B`, improving one-way `R@300` from `0.8950` to `0.9424` and `mAP@300` from `0.7424` to `0.8329`
+  - `LynxID2025`: dual `similarity_fuse` lost to the matched `miewid-msv3 + crop_black + hflip` control (`0.4165` vs `0.4413` one-way `R@300`)
+  - `SalamanderID2025`: dual `similarity_fuse` lost to the matched `miewid-msv3 + sam3_masked_rgb_square_pad` control (`0.4750` vs `0.4860` one-way `R@300`)
+  - dual `concat` stayed numerically near-identical to the Mega control on all three species
+- Materialized `RET-03`: [experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit)
+- Scope:
+  - retrieval-only XFeat follow-up to RET-01 shortlist coverage auditing
+  - compares matched `global`, `xfeat_only`, and `global_xfeat_union_rrf` retrieval modes under the current best species-specific preprocessing fixtures
+  - keeps the pooled-XFeat image descriptor heuristic experiment-local while preserving the same shortlist metrics as RET-01
+  - implements optional phase-2 `global_xfeat_union_rrf_mnn` support, but does not launch it by default
+- Added files:
+  - [proposal.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit/proposal.md)
+  - [results.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit/results.md)
+  - [train.sbatch](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit/train.sbatch)
+  - [run_xfeat_shortlist_audit.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit/scripts/run_xfeat_shortlist_audit.py)
+  - [configs/](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit/configs)
+  - [xfeat-accelerated-features.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/docs/references/literature/retrieval/xfeat-accelerated-features.md)
+- Verification:
+  - `python3 -m py_compile` passes for [run_xfeat_shortlist_audit.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit/scripts/run_xfeat_shortlist_audit.py)
+  - `bash -n` passes for [train.sbatch](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit/train.sbatch)
+  - all 9 configs load through the standard pipeline `load_config` path, and the experiment-local `audit.xfeat` blocks were checked separately for allowed `mode` / `combine_mode` values
+  - direct workspace-venv CLI smoke check passes: [run_xfeat_shortlist_audit.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/010-xfeat-shortlist-augmentation-audit/scripts/run_xfeat_shortlist_audit.py) `--help`
+  - expected caveat: the standard loader warns on the experiment-local `audit:` block because RET-03 reads that block itself instead of changing the shared pipeline schema
+- Launch state:
+  - submitted array job `28574` on 2026-03-20 17:09 EDT
+- Materialized `SAL-14`: [experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe)
+- Scope:
+  - standalone hybrid-script experiment kept outside `src/`
+  - uses repo grouped-CV split logic and the same clustering metrics from `src/`
+  - swaps in the current best Salamander SAM3 preprocessing base `sam3_masked_rgb_square_pad`
+  - keeps the reviewed `tta_vflip` image-view setting on that base
+  - adds a dual-backbone ArcFace refinement branch as an extra retrieval / fusion signal
+- Added files:
+  - [hybrid_arcface_salamander.py](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/hybrid_arcface_salamander.py)
+  - [config.yaml](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/config.yaml)
+  - [config_smoke.yaml](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/config_smoke.yaml)
+  - [config_full.yaml](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/config_full.yaml)
+  - [config_quick_wt.yaml](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/config_quick_wt.yaml)
+  - [config_quick_wt_no_arcface.yaml](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/config_quick_wt_no_arcface.yaml)
+  - [config_quick_wt_no_xgboost.yaml](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/config_quick_wt_no_xgboost.yaml)
+  - [config_quick_wt_wtdisk_only.yaml](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/config_quick_wt_wtdisk_only.yaml)
+  - [config_quick_megadescriptor_only.yaml](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/config_quick_megadescriptor_only.yaml)
+  - [proposal.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/proposal.md)
+  - [results.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/results.md)
+  - [train.sbatch](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/train.sbatch)
+- Verification:
+  - standalone script passes `py_compile`
+  - launcher passes `bash -n`
+  - `config_smoke.yaml` and `config_full.yaml` load through the standalone script
+  - standalone script now supports optional global backbones (`enable_megadescriptor`, `enable_miew`) and writes per-channel diagnostics so SAL-14 follow-up controls can explain why fusion collapses
+  - `xgboost 3.2.0` is now installed in the workspace environment and recorded in `pyproject.toml` / `uv.lock`
+  - earlier SAL-14 jobs `28517`, `28518`, and `28519` were canceled after the user narrowed scope to a quick wildlife-tools-only probe
+  - quick WT-only probe `28520` launched cleanly through `uv` bootstrap and fold setup, finished the four wildlife-tools local fit channels, then died with SLURM `OUT_OF_MEMORY`
+  - launcher is now set to `64G` and `32` CPU threads; the experiment-local configs pin `pair_num_workers: 32`, and the standalone script no longer hard-codes `num_workers=0` for its embedding and ArcFace loaders
+  - interim rerun `28525` was canceled after `00:02:14` so the updated `64G` launcher could be submitted cleanly to the same output directory
+  - replacement job `28526` completed cleanly in `03:47:41` on `node41` with peak RSS about `44.7G`
+  - reviewed `28526` result: fold-`0` Salamander `ari_selected=0.4351`, Pairwise F1 `0.4382`, BCubed F1 `0.7407`
+  - main review conclusion: this clears the old SAM3 square-pad anchors but does not beat the current reviewed Salamander leader `0.4586`; learned fusion collapsed almost entirely onto `wt_disk_lg`, so the quick probe is not strong evidence that ArcFace is already paying off
+  - launcher stderr ends with non-fatal scratch cleanup `Errno 16` noise for `pymp-*` temp directories; artifacts are intact and the job exits `0:0`
+  - completed the SAL-14 fold-`0` attribution controls on `2026-03-20` and updated [results.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/results.md) to review the full completed pack:
+    - `28527`: `config_quick_wt_no_arcface.yaml` -> [artifacts/quick_wt_no_arcface](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/artifacts/quick_wt_no_arcface) (`COMPLETED`, best SAL-14 control at fold-`0` `ari_selected=0.4893`)
+    - `28530`: `config_quick_wt_no_xgboost.yaml` -> [artifacts/quick_wt_no_xgboost](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/artifacts/quick_wt_no_xgboost) (`COMPLETED`, fold-`0` `ari_selected=0.4731`)
+    - `28529`: `config_quick_wt_wtdisk_only.yaml` -> [artifacts/quick_wt_wtdisk_only](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/artifacts/quick_wt_wtdisk_only) (`COMPLETED`, fold-`0` `ari_selected=0.4422`)
+    - `28528`: `config_quick_megadescriptor_only.yaml` -> [artifacts/quick_megadescriptor_only](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/artifacts/quick_megadescriptor_only) (`COMPLETED`, fold-`0` `ari_selected=0.1420`)
+  - SAL-14 review conclusion now changed materially: the best completed branch-local control removes ArcFace, the original ArcFace+XGBoost run behaves like a disguised `wt_disk_lg` control, and `config_full.yaml` should not be launched on the current evidence
+  - SAL-14 standalone script now records shortlist same-ID pair coverage for both fit and validation candidate sets under `candidate_stats.*.true_pair_stats`, and surfaces fold/CV summaries under `shortlist_true_pair_stats`; this applies to future reruns and does not backfill the existing reviewed artifacts
+  - Prepared follow-up config [config_quick_wtdisk_only_megak300_no_miew.yaml](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/config_quick_wtdisk_only_megak300_no_miew.yaml) to test the user's retrieval-recall hypothesis with `arcface=false`, `xgboost=false`, `wt_disk_lg` only, `enable_miew=false`, and `top_k_megadescriptor=300`
+  - Launched `28546` for [config_quick_wtdisk_only_megak300_no_miew.yaml](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/config_quick_wtdisk_only_megak300_no_miew.yaml) -> [artifacts/quick_wtdisk_only_megak300_no_miew](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/artifacts/quick_wtdisk_only_megak300_no_miew) (`RUNNING` fold-`0` scout on `node03`)
+  - `artifacts/smoke` and `artifacts/full` still contain orphaned `_status/{started,progress}.json` files from canceled jobs and should not be treated as completed evidence
+- Completed a literature-backed review of `SAL-28`: [experiments/07-fusion/007-salamander-a0-b050-threshold-modernization](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/07-fusion/007-salamander-a0-b050-threshold-modernization)
+- Result: all six reviewed `route_surface` variants stayed near-zero on Salamander grouped CV; best route was `multi-soft-ratio-platt` at mean `ari_selected=0.0059`
+- Diagnosis: the threshold-family idea was not the main bottleneck; fold-`0` artifacts show the `SAL-28` branch entered with a much weaker candidate graph than the earlier B50 control (`4209` test pairs, mean degree `12.2`, `190` isolated nodes here versus `9029`, `26.2`, and `4`)
+- Decision: stop `SAL-28` after route review and do not launch later phases unless a clean current-code control first re-establishes the older B50 candidate graph
+- Added literature synthesis note for this failure mode:
+  - [2026-03-19-sal28-b50-matching-collapse-literature.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/docs/references/deep-research/2026-03-19-sal28-b50-matching-collapse-literature.md)
+- Canceled `SAL-07` on user request and cleaned its generated outputs:
+  - [experiments/08-clustering/001-salamander-aliked-b050-backend-sweep](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/08-clustering/001-salamander-aliked-b050-backend-sweep)
+  - child jobs `28506`, `28507`, and `28508` are canceled
+  - `artifacts/` and launcher logs were removed; configs and launcher remain if the pack is ever relaunched
+- Reviewed `SAL-27`: [experiments/10-species-specialized/005-salamander-squarepad-all-keypoints-geometry-weighted](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/005-salamander-squarepad-all-keypoints-geometry-weighted)
+- Result: all three fold-`0` weighted variants finished cleanly, and `28461` `agglo-random-dirichlet-1024-sparse` led at Salamander `ari_selected=0.6145`
+- Decision: keep only the `28461` variant as the follow-up candidate, but expand the agglo threshold grid before grouped CV because all three reviewed variants hit the current `0.45` threshold ceiling
+- Materialized `SAL-07`: [experiments/08-clustering/001-salamander-aliked-b050-backend-sweep](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/08-clustering/001-salamander-aliked-b050-backend-sweep)
+- `SAL-07` is a backend-only grouped-CV comparison for `components` vs `agglo` vs `hdbscan` on a fixed Salamander route:
+  - `sam3_masked_rgb_square_pad`
+  - MegaDescriptor + `tta_vflip`
+  - `wt_aliked_lg` only
+  - `k=300`, `b=50`
+  - `matches + platt`
+  - fixed fusion `equal_average`, `alpha=0.50`
+- Added launcher: [submit_backend_sweep.sbatch](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/08-clustering/001-salamander-aliked-b050-backend-sweep/submit_backend_sweep.sbatch)
+- Submitted `SAL-07` grouped-CV backend jobs on 2026-03-19:
+  - `28506`: `components-k300-b050-aliked-platt`
+  - `28507`: `agglo-k300-b050-aliked-platt`
+  - `28508`: `hdbscan-k300-b050-aliked-platt`
+- Materialized `SAL-29`: [experiments/10-species-specialized/006-salamander-squarepad-all-keypoints-b050-followup](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/006-salamander-squarepad-all-keypoints-b050-followup)
+- `SAL-29` ports the `SAL-27` winner into a fast scout with `k=300`, `b=50`, `calib_max_total=300`, an expanded agglo threshold grid, and geometry ablations
+- Added external design-prior note for the fast follow-up:
+  - [2026-03-19-sal29-b050-followup-priors.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/docs/references/deep-research/2026-03-19-sal29-b050-followup-priors.md)
+- Reviewed `SAL-29`: [experiments/10-species-specialized/006-salamander-squarepad-all-keypoints-b050-followup](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/10-species-specialized/006-salamander-squarepad-all-keypoints-b050-followup)
+- Result: all three fold-`0` fast-scout variants finished cleanly; `28498` full stack led at Salamander `ari_selected=0.5594`, ahead of `28497` `no-spotconst` and `28496` `no-geometry`, which tied at `0.5404`
+- Diagnosis: reducing `b` from `300` to `50` preserved the dense retrieval graph (`86356` KNN test pairs, `0` isolated nodes) while cutting deployed local pairs from `86338` in the `SAL-27` winner to `10214` here, but it cost `0.0550` ARI versus the parent; the old `spot_constellation` dominance also did not reproduce (`0.0526` weight in the full run)
+- Decision: keep only `28498` as the next grouped-CV candidate if this square-pad branch continues; use `SAL-29` as the cheaper branch-local scout, not as the authoritative ceiling estimate for the branch
+- Created Kaggle tracking root: [kaggle/animal-clef-2026](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/kaggle/animal-clef-2026)
+- Submitted SAL-27 Salamander row swaps on 2026-03-19:
+  - baseline `001-baseline-megadescriptor` + SAL-27 Salamander: public LB `0.23253` vs prior `0.13270` (`+0.09983`)
+  - legacy `best-b300` + SAL-27 Salamander: public LB `0.37995` vs prior `0.35151` (`+0.02844`)
+  - legacy `best-b300` + SAL-27 Powell Salamander: public LB `0.37579` vs prior `0.35151` (`+0.02428`), so `rd1024-sparse` remains the better Kaggle row-swap variant by `+0.00416`
+- Added research notes for count-threshold modernization:
+  - [2026-03-18-count-threshold-modernization.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/docs/references/deep-research/2026-03-18-count-threshold-modernization.md)
+  - [local-score-calibration-methods.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/docs/references/literature/local-matching/local-score-calibration-methods.md)
+  - [wildfusion-pchip-isotonic-calibration.md](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/docs/references/literature/local-matching/wildfusion-pchip-isotonic-calibration.md)
+- Added repo support for `calibration.method=isotonic_pchip` and materialized:
+  - [006-salamander-a0-wtdisk-isotonic-pchip-check](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/06-calibration/006-salamander-a0-wtdisk-isotonic-pchip-check)
+  - scope is a narrow grouped-CV check on the reviewed `wt_disk_lg` raw-count control comparing `platt`, plain `isotonic`, and `isotonic_pchip`
+  - configs load and the launcher passes `bash -n`
+  - launched grouped-CV jobs:
+    - `28501` `wtdisk-matches-platt`
+    - `28503` `wtdisk-matches-isotonic`
+    - `28502` `wtdisk-matches-isotonic-pchip`
+- Updated `SAL-28`: [experiments/07-fusion/007-salamander-a0-b050-threshold-modernization](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/07-fusion/007-salamander-a0-b050-threshold-modernization) to add `sum_confidence` and `mean_confidence` wildlife-tools soft-confidence summaries as a `multi_soft` challenger
+- Reviewed the first `SAL-28` `route_surface` batch:
+  - `007-sal28-route-s030-ratio-platt-components` finished best of the first four at mean Salamander `ari_selected=0.0030`
+  - `007-sal28-route-s030-matches-platt-components`, `007-sal28-route-multi-matches-platt-components`, and `007-sal28-route-multi-soft-matches-platt-components` all tied at `0.000643`
+  - `multi_soft` fitted the extra calibrators but did not improve clustering over the count-only `matches` routes in the first batch
+- Launched the next `SAL-28` ratio-route continuation batch:
+  - `007-sal28-route-multi-ratio-platt-components`
+  - `007-sal28-route-multi-soft-ratio-platt-components`
+
+## Current Jobs
+
+- Historical `RET-07` launches kept for forensics:
+  - `28625_0`: initial global-control launch (`CANCELLED` after the clean `retry2` array was submitted)
+  - `28626_1`: initial MambaGlue launch (`FAILED`, JamMa checkpoint cache race before Python startup)
+  - `28626_2`: initial JamMa launch (`FAILED`, SAM3 `CUBLAS_STATUS_INVALID_VALUE`)
+  - `28631_1`: superseded intermediate MambaGlue relaunch (`CANCELLED`)
+  - `28632_1`: MambaGlue relaunch (`FAILED`, SAM3 `CUBLAS_STATUS_INVALID_VALUE`)
+  - `28637_1`: MambaGlue `retry1` (`FAILED`, confirmed cached-vision retry path but full SAM3 forward still crashed)
+  - `28637_2`: JamMa `retry1` (`CANCELLED` when the clean `retry2` array was launched)
+  - `28639_0`: global-control `retry2` (`FAILED`, SAM3 warning became a later `CUBLAS_STATUS_INVALID_VALUE` failure on `node01`)
+  - `28639_1`: MambaGlue `retry2` (`FAILED`, same `CUBLAS_STATUS_INVALID_VALUE` surfaced later inside MegaDescriptor attention on `node41`)
+  - `28639_2`: JamMa `retry2` (`CANCELLED` after `28639_1` reproduced the same pre-matcher failure pattern)
+- Historical failed `RET-05` jobs kept for forensics only:
+  - `28611`: geometry RRF initial run -> [artifacts/salamander-miew-squarepad-geometry-rrf-both](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/012-salamander-spot-shortlist-audit/artifacts/salamander-miew-squarepad-geometry-rrf-both) (`FAILED`, late `summary.json` serialization)
+  - `28612`: spot-global RRF initial run -> [artifacts/salamander-miew-squarepad-spot-global-rrf](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/04-retrieval-graph/012-salamander-spot-shortlist-audit/artifacts/salamander-miew-squarepad-spot-global-rrf) (`FAILED`, late `summary.json` serialization)
+
+- Reviewed `SAL-14` hybrid probe jobs:
+  - `28520`: `sal14-hybrid-arcface` WT-only quick fold-`0` (`FAILED_OOM`)
+  - `28525`: `sal14-hybrid-arcface` WT-only quick fold-`0` interim rerun (`CANCELLED`)
+  - `28526`: `sal14-hybrid-arcface` WT-only quick fold-`0` rerun (`COMPLETED`)
+  - `28527`: `sal14-hybrid-arcface` `no_arcface` control (`COMPLETED`)
+  - `28528`: `sal14-hybrid-arcface` MegaDescriptor-only control (`COMPLETED`)
+  - `28529`: `sal14-hybrid-arcface` `wt_disk_lg`-only control (`COMPLETED`)
+  - `28530`: `sal14-hybrid-arcface` `no_xgboost` control (`COMPLETED`)
+- Recently completed `SAL-30` calibration jobs:
+  - `28501`: `wtdisk-matches-platt` (`COMPLETED`)
+  - `28503`: `wtdisk-matches-isotonic` (`COMPLETED`)
+  - `28502`: `wtdisk-matches-isotonic-pchip` (`COMPLETED`)
+- Recently completed `SAL-29` fast-scout jobs:
+  - `28496`: `006-sal29-squarepad-allkeypoints-k300-b050-threxp-cal300-no-geometry` (`COMPLETED`)
+  - `28497`: `006-sal29-squarepad-allkeypoints-k300-b050-threxp-cal300-no-spotconst` (`COMPLETED`)
+  - `28498`: `006-sal29-squarepad-allkeypoints-k300-b050-threxp-cal300` (`COMPLETED`)
+- Completed `SAL-28` route-surface first batch:
+  - `28471`: `007-sal28-route-s030-ratio-platt-components` (`COMPLETED`)
+  - `28472`: `007-sal28-route-s030-matches-platt-components` (`COMPLETED`)
+  - `28473`: `007-sal28-route-multi-matches-platt-components` (`COMPLETED`)
+  - `28474`: `007-sal28-route-multi-soft-matches-platt-components` (`COMPLETED`)
+- Completed `SAL-28` ratio-route continuation jobs:
+  - `28480`: `007-sal28-route-multi-ratio-platt-components` (`COMPLETED`)
+  - `28481`: `007-sal28-route-multi-soft-ratio-platt-components` (`COMPLETED`)
+- `SAL-28` continuation launcher `28479` completed successfully and rewrote:
+  - [submitted_jobs.tsv](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/07-fusion/007-salamander-a0-b050-threshold-modernization/artifacts/launches/route_surface/submitted_jobs.tsv)
+- `SAL-28` launcher `28470` completed successfully and wrote:
+  - [launch_manifest.json](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/07-fusion/007-salamander-a0-b050-threshold-modernization/artifacts/launches/route_surface/launch_manifest.json)
+  - [submitted_jobs.tsv](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/07-fusion/007-salamander-a0-b050-threshold-modernization/artifacts/launches/route_surface/submitted_jobs.tsv)
+- Latest route review:
+  - all four child jobs exited cleanly with `ExitCode 0:0`
+  - top-level cross-val artifacts are `cv_summary.json`; the generic review bundle falsely reports `missing_summary`
+- Completed route continuation review:
+  - `28480` `007-sal28-route-multi-ratio-platt-components`: mean Salamander `ari_selected=0.0030`
+  - `28481` `007-sal28-route-multi-soft-ratio-platt-components`: mean Salamander `ari_selected=0.0059`
+- Canceled on request:
+  - `SAL-07` [001-salamander-aliked-b050-backend-sweep](/mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization/experiments/08-clustering/001-salamander-aliked-b050-backend-sweep) and its generated `artifacts/`
+  - `28506`: `components-k300-b050-aliked-platt` (`CANCELLED`)
+  - `28507`: `agglo-k300-b050-aliked-platt` (`CANCELLED`)
+  - `28508`: `hdbscan-k300-b050-aliked-platt` (`CANCELLED`)
+- Canceled grouped-CV reference pack:
+  - `SAL-25` `experiments/07-fusion/005-salamander-a0-random-dirichlet-robustness`
+  - child jobs `28443`, `28444`, `28445` were canceled on user request
+- Recent completed reference:
+  - `SAL-26` finished and did not promote `logistic`; both linear controls tied at `ari_selected=0.5562`
+
+## Relevant Context
+
+- Existing comparison anchors:
+  - workspace Salamander A0 baseline `0.1870`
+  - current reviewed fusion leader `0.4586`
+- `SAL-14` completed control-pack review outcome:
+  - best completed variant is `28527` `config_quick_wt_no_arcface.yaml` at fold-`0` `ari_selected=0.4893`, which is `+0.0542` over the original `28526` quick WT run and `+0.0307` over the older grouped-CV Salamander leader `0.4586`
+  - `28530` `config_quick_wt_no_xgboost.yaml` is second at `0.4731`, which says the ArcFace channel can contribute when XGBoost is removed, but not enough to beat the simpler no-ArcFace control
+  - `28529` `wt_disk_lg`-only reaches `0.4422`, slightly above the original `28526` `0.4351`; this confirms the first reviewed hybrid run was mostly a DISK control in disguise
+  - `28528` MegaDescriptor-only collapses to `0.1420`, well below the A0 baseline `0.1870`; the branch's gains come from the wildlife-tools local channels, not the global backbone alone
+  - the original `28526` ArcFace+XGBoost run remains a useful negative diagnostic: weights collapse to `wt_disk_lg≈0.999998`, with effectively zero mass on ArcFace or the global cosine channels
+  - even the best completed run is still over-split: `28527` has pairwise precision `1.0000`, recall `0.3262`, predicted clusters `192` for `118` true IDs, and singleton rate `0.6979`
+- Latest public-LB evidence:
+  - `001-baseline-megadescriptor` row-swapped with `SAL-27` Salamander improved from `0.13270` to `0.23253`
+  - legacy `best-b300` row-swapped with `SAL-27` Salamander improved from `0.35151` to `0.37995`
+  - legacy `best-b300` row-swapped with `SAL-27` Powell improved to `0.37579`, still below the `rd1024-sparse` swap
+- `SAL-27` review outcome:
+  - `28461` `random_dirichlet-1024-sparse` won at fold-`0` `ari_selected=0.6145`
+  - `28460` `powell` finished second at `0.6044`
+  - `28462` `random_dirichlet-default` finished third at `0.5945`
+  - all `11` requested local channels survived calibration, and `spot_constellation` was the largest learned weight in every variant
+  - all three reviewed agglo variants selected `agglo_threshold=0.45`, which is the maximum checked-in grid value; the current fold-`0` result is therefore boundary-limited on clustering threshold
+  - post-hoc channel probe says not to read that large `spot_constellation` weight literally: on the saved sampled calibration pairs it is almost non-discriminative (`raw_auc=0.5026`), its Platt calibrator has a negative slope (`coef=-0.2370`), and by itself it gives effectively zero validation clustering signal under the checked-in grid
+  - this is still scout-mode only; fold-`0` alone is not enough for working-knowledge promotion
+- `SAL-29` setup choice:
+  - keep retrieval graph density at `k=300`
+  - cut only the expensive local shortlist to `b=50`
+  - use `calib_max_total=300`, `calib_max_per_id=4` for the fast scout
+  - compare full stack vs `no-spot_constellation` vs `no-geometry`
+- `SAL-29` review outcome:
+  - `28498` full stack won at `0.5594`
+  - `28497` `no-spotconst` and `28496` `no-geometry` tied at `0.5404`
+  - the expanded agglo grid no longer showed the old universal ceiling pattern: chosen thresholds were `0.45`, `0.45`, and `0.40`
+  - the full-stack geometry gain is modest and the old `spot_constellation` dominance is stale
+- Current threshold research conclusion:
+  - the repo already supports multi-threshold wildlife-tools local channels, but most checked-in configs still pin `local.count_thresholds` to `[0.3]`
+  - first recommended upgrade is multi-threshold calibrated fusion before adding more exotic threshold logic
+  - `SAL-28` now tests a narrow soft-confidence extension too: `sum_confidence` and `mean_confidence`
+  - reviewed route-surface outcome is decisively negative: all six reviewed variants stayed near zero ARI, with `multi-soft-ratio-platt` best at only `0.0059`
+  - artifact comparison shows the route pack entered from a much weaker B50 candidate graph than the earlier branch-local control, so the failure is not usefully explained as "single-threshold bad, multi-threshold worse"
+  - literature review points the next effort toward stronger preprocessing / region selection and higher-recall candidate graphs, not more score-shaping on raw A0 `B=50`
+- Current calibration follow-up state:
+  - `isotonic_pchip` now exists as a separate method instead of silently changing plain `isotonic`
+  - `SAL-30` jobs `28501`, `28503`, and `28502` have completed cleanly
+  - results are not reviewed yet, so the Salamander `platt > isotonic` conclusion is still pending confirmation
+
+## Next Steps
+
+- Review `RET-03` after array `28628` finishes and check whether `pair_batch_size=256` is enough to complete the high-detail XFeat branches cleanly.
+- Review `RET-06` after array `28607` finishes and compare the best Salamander variant against the reproduced global control, and against RET-03 only if the new rerun finishes cleanly.
+- Do not spend more shortlist budget on `RET-05` geometry branches; if Salamander spot retrieval gets one more check, carry only `spot_global_rrf` into a narrow `pipeline_val` or downstream ARI comparison.
+- RET-01 phase-2 is now reviewed: keep the phase-1 backbone decisions unchanged, use `hflip` and avoid `vflip` if the crop-black Lynx retrieval branch is rerun, and do not promote the tested Salamander `sam3_masked_rgb_square_pad + tta_vflip` combo to default.
+- Materialize a SeaTurtle-only downstream ARI experiment to test whether the reviewed RET-02 dual `similarity_fuse` shortlist gain survives end-to-end clustering.
+- Do not schedule Lynx or Salamander dual-global follow-ups with the current combination rules; keep `miewid-msv3` as the retrieval control and treat `concat` as retired unless its definition changes materially.
+- If Lynx preprocessing defaults are revisited, run a matched raw `miewid-msv3` vs `crop_black + hflip` audit or ARI run first; RET-01 still does not answer that ARI-first question.
+- If Salamander preprocessing is revisited, separate `sam3_masked_rgb_square_pad` from `tta_vflip` in a clean factorial or matched downstream run before changing defaults.
+- Do not launch `config_full.yaml` on the current SAL-14 evidence.
+- If SAL-14 continues, use `28527` `config_quick_wt_no_arcface.yaml` as the branch-local control, not the original ArcFace+XGBoost stack.
+- If the user still wants to salvage ArcFace, compare it only against the lighter no-XGBoost route first; the current evidence points to the ArcFace+XGBoost combination as the unstable interaction.
+- Keep `xgboost` installed for future SAL-14 reruns, but do not treat its presence in this branch as evidence that the late learner is helping.
+- If Salamander square-pad weighted work continues, take only `SAL-29` `28498` into grouped CV first and keep the expanded agglo threshold grid; use `SAL-27` only as the higher-budget ceiling reference.
+- Review `SAL-30` when `28501`, `28503`, and `28502` finish.
+- Decide whether `SAL-28` needs a short written review now that the full route-surface is complete and still near-zero.
+- If Salamander route work continues, first run a clean current-code reproduction of the older `k050_b050` control and compare graph stats against `SAL-28` base before spending any more budget on threshold ladders.
+- Treat the old `SAL-27` geometry-heavy weight pattern as stale unless a later grouped-CV run reproduces it; `SAL-29` full stack still wins, but with a flatter weight pattern and only a modest `+0.0191` margin over the ablations.
+- Treat the new `0.37995` Kaggle result as external evidence that `SAL-27` is worth confirming, not as a replacement for grouped-CV review.
+- Do not spend more GPU time on the weaker `SAL-27` optimizer variants unless the user explicitly wants a control rerun.
+- If more square-pad branch-local scouting is needed, use `SAL-29` rather than the older `SAL-27` pack.
+- Do not launch the remaining `SAL-28` isotonic or no-calibration route variants unless the user explicitly wants a failure-mode control.
+- Do not advance `SAL-28` to `budget_surface`, `core4_fusion`, or `learned_fusion` on the current branch.

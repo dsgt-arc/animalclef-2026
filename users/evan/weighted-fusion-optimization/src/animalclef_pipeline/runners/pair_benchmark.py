@@ -22,7 +22,7 @@ from ..embed.pipeline import build_global_pipelines
 from ..match.kornia_backend import build_kornia_channels
 from ..match.wildlife_backend import build_wildlife_tools_channels
 from ..logging import log as _log
-from ..preprocess import build_dataset_pre_transform
+from ..preprocess import build_dataset_pre_transform, build_orientation_row_transform
 from ..stages import (
     resolve_global_view_modes,
     resolve_multiview_pool,
@@ -72,6 +72,7 @@ def run_pair_benchmark(
     for bundle in bundles:
         ds_name = bundle.name
         ds_out = ensure_dir(out_root / ds_name)
+        shared_cache_root = Path(cfg.logging.save_dir).expanduser() / ds_name
         _log(f"=== Pair benchmark dataset: {ds_name} ===")
 
         labeled_train = bundle.train_df.dropna(subset=["identity"]).copy()
@@ -108,6 +109,16 @@ def run_pair_benchmark(
             ds_name,
             runtime_device=cfg.runtime.device,
         )
+        global_row_transform = build_orientation_row_transform(
+            cfg.preprocessing,
+            ds_name,
+            apply_to="global",
+        )
+        local_row_transform = build_orientation_row_transform(
+            cfg.preprocessing,
+            ds_name,
+            apply_to="local",
+        )
         view_modes = resolve_global_view_modes(cfg, ds_name)
         pool_method = resolve_multiview_pool(cfg.preprocessing.multiview_pool)
 
@@ -120,12 +131,14 @@ def run_pair_benchmark(
             pipes=global_pipes,
             view_modes=view_modes,
             pool_method=pool_method,
+            row_transform=global_row_transform,
         )
         shortlist = run_shortlist(
             global_sim,
             k=cfg.retrieval.k,
             b=cfg.retrieval.b,
             mutual_knn=cfg.retrieval.mutual_knn,
+            rerank_cfg=cfg.retrieval.rerank,
             with_connectivity=False,
         )
 
@@ -149,27 +162,35 @@ def run_pair_benchmark(
 
         if wt_channels or kornia_channels:
             _log(f"[{ds_name}] Computing local matcher scores for {len(pairs)} benchmark pairs")
+            _log(f"[{ds_name}] Reusing local cache root for pair benchmark: {shared_cache_root}")
             t0 = time.perf_counter()
             local_raw = run_local_matching(
                 ds_name=ds_name,
                 stage="pair-benchmark",
+                score_mode=cfg.local.match_score_mode,
                 wt_channels=wt_channels,
                 kornia_channels=kornia_channels,
                 meta_df=bench_df,
                 root=dataset.root,
                 pairs=[(int(i), int(j)) for i, j in np.asarray(pairs).tolist()],
                 pre_transform=pre_transform,
+                row_transform=local_row_transform,
                 salamander_spot_cfg=cfg.local.salamander_spot,
                 runtime_device=cfg.runtime.device,
                 local_resize_long_edge=cfg.local.local_resize_long_edge,
-                cache_root=ds_out,
+                cache_root=shared_cache_root,
             )
             elapsed = time.perf_counter() - t0
             matcher_scores.update(local_raw)
-            if local_raw:
-                per_channel = elapsed / float(max(1, len(local_raw)))
-                for name in local_raw:
-                    matcher_runtime_seconds[name] = float(per_channel)
+            if len(local_raw) == 1:
+                only_name = next(iter(local_raw))
+                matcher_runtime_seconds[only_name] = float(elapsed)
+            elif len(local_raw) > 1:
+                _log(
+                    f"[{ds_name}] Pair-benchmark local timing covered {len(local_raw)} channels in one run; "
+                    "per-channel runtime will be omitted because the aggregate wall time cannot be "
+                    "attributed accurately."
+                )
 
         metrics = evaluate_pair_benchmark(
             pairs=pairs,
@@ -184,7 +205,18 @@ def run_pair_benchmark(
             "n_identities": int(bench_df["identity"].nunique()),
             "n_pairs": int(np.asarray(pairs).shape[0]),
             "matchers": sorted(metrics.keys()),
+            "local_runtime_reporting": (
+                "exact_single_channel_only"
+                if len(matcher_runtime_seconds) <= 1
+                else "exact_single_channel_only"
+            ),
             "pair_meta": pair_meta,
+            "retrieval": {
+                "k": int(cfg.retrieval.k),
+                "b_local": int(shortlist.b_effective),
+                "mutual_knn": bool(cfg.retrieval.mutual_knn),
+                "rerank": dict(shortlist.rerank_metadata),
+            },
         }
         _log(
             f"[{ds_name}] Pair benchmark complete: n_pairs={summary[ds_name]['n_pairs']} "

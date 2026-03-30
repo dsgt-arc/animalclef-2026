@@ -5,7 +5,12 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..graph import build_connectivity_from_pairs
-from ..shortlist import build_knn_from_similarity, build_pairs_from_knn, top_b_from_knn
+from ..shortlist import (
+    apply_retrieval_rerank,
+    build_knn_from_similarity,
+    build_pairs_from_knn,
+    top_b_from_knn,
+)
 
 
 @dataclass
@@ -16,6 +21,7 @@ class ShortlistResult:
     b_effective: int
     local_pairs: list[tuple[int, int]]
     connectivity: object | None
+    rerank_metadata: dict[str, object]
 
 
 def run_shortlist(
@@ -24,13 +30,15 @@ def run_shortlist(
     k: int,
     b: int,
     mutual_knn: bool,
+    rerank_cfg,
     with_connectivity: bool = True,
 ) -> ShortlistResult:
-    knn_idx, knn_scores = build_knn_from_similarity(sim01, k=k)
+    retrieval_sim, rerank_metadata = apply_retrieval_rerank(sim01, rerank_cfg)
+    knn_idx, knn_scores = build_knn_from_similarity(retrieval_sim, k=k)
     pairs = build_pairs_from_knn(knn_idx, mutual=mutual_knn)
     knn_topb, _, b_eff = top_b_from_knn(knn_idx, knn_scores, b=b)
     local_pairs = build_pairs_from_knn(knn_topb, mutual=mutual_knn)
-    connectivity = build_connectivity_from_pairs(int(sim01.shape[0]), pairs) if with_connectivity else None
+    connectivity = build_connectivity_from_pairs(int(retrieval_sim.shape[0]), pairs) if with_connectivity else None
     return ShortlistResult(
         knn_indices=knn_idx,
         knn_scores=knn_scores,
@@ -38,6 +46,7 @@ def run_shortlist(
         b_effective=int(b_eff),
         local_pairs=local_pairs,
         connectivity=connectivity,
+        rerank_metadata=rerank_metadata,
     )
 
 

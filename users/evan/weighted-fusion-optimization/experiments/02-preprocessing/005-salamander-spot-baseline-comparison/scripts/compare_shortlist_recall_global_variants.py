@@ -94,6 +94,7 @@ def compute_variant_shortlist_stats(config_path: Path, *, dataset_name: str, out
         k=cfg.retrieval.k,
         b=cfg.retrieval.b,
         mutual_knn=cfg.retrieval.mutual_knn,
+        rerank_cfg=cfg.retrieval.rerank,
         with_connectivity=False,
     )
     stats_df = shortlist_recall_stats(shortlist.local_pairs, split_state.val_df["identity"])

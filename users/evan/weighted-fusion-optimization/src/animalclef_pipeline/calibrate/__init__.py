@@ -1,6 +1,6 @@
 """Calibration models for similarity score -> probability mapping."""
 
-from .isotonic import IsotonicCalibrator, fit_isotonic_from_pairs
+from .isotonic import IsotonicCalibrator, fit_isotonic_from_pairs, fit_isotonic_pchip_from_pairs
 from .pipeline import (
     SUPPORTED_CALIBRATION_METHODS,
     ScoreCalibrator,
@@ -14,6 +14,7 @@ from .platt import PlattCalibrator, fit_platt_from_pairs
 __all__ = [
     "IsotonicCalibrator",
     "fit_isotonic_from_pairs",
+    "fit_isotonic_pchip_from_pairs",
     "PlattCalibrator",
     "fit_platt_from_pairs",
     "ScoreCalibrator",

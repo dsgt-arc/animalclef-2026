@@ -55,12 +55,24 @@ class DatasetSamplingCaps:
 
 
 @dataclass
+class OrientationCanonicalizationConfig:
+    enabled: bool = False
+    datasets: list[str] = field(default_factory=lambda: ["SalamanderID2025"])
+    strategy: str = "metadata_label_rotation"  # {"metadata_label_rotation"}
+    canonical_target: str = "top"  # {"top", "right", "bottom", "left"}
+    apply_to_global: bool = True
+    apply_to_local: bool = True
+    fallback_mode: str = "passthrough"  # {"passthrough", "error"}
+
+
+@dataclass
 class PreprocessingConfig:
     default_mode: str = "none"
     dataset_modes: dict[str, str] = field(default_factory=dict)
     black_threshold: int = 8
     black_padding: int = 0
     seg_backend: str = "yolo"  # {"yolo", "sam3"}
+    sam3_model_id: str = "facebook/sam3"
     seg_weights: str | None = None
     seg_imgsz: int = 640
     seg_conf: float = 0.25
@@ -71,6 +83,7 @@ class PreprocessingConfig:
     seg_min_mask_area_ratio: float = 0.0005
     multiview_modes: list[str] = field(default_factory=list)
     multiview_pool: str = "average"  # {"average", "max"}
+    orientation: OrientationCanonicalizationConfig = field(default_factory=OrientationCanonicalizationConfig)
 
 
 @dataclass
@@ -90,10 +103,19 @@ class GlobalConfig:
 
 
 @dataclass
+class RetrievalRerankConfig:
+    method: str = "none"  # {"none", "k_reciprocal_jaccard"}
+    k1: int = 20
+    k2: int = 6
+    lambda_value: float = 0.3
+
+
+@dataclass
 class RetrievalConfig:
     k: int = 200
     b: int = 50
     mutual_knn: bool = True
+    rerank: RetrievalRerankConfig = field(default_factory=RetrievalRerankConfig)
 
 
 @dataclass
@@ -135,6 +157,32 @@ class SalamanderSpotConfig:
 
 
 @dataclass
+class KorniaMatcherConfig:
+    lightglue_depth_confidence: float = 0.95
+    lightglue_width_confidence: float = 0.99
+    lightglue_filter_threshold: float = 0.10
+    lightglue_flash: bool = True
+    lightglue_mp: bool = False
+    lightglue_n_layers: int | None = None
+    lightglue_compile: bool = False
+    lightglue_compile_mode: str = "reduce-overhead"
+    lightglue_compile_static_lengths: list[int] = field(
+        default_factory=lambda: [256, 512, 768, 1024, 1280, 1536]
+    )
+    smnn_threshold: float = 0.95
+    adalam_area_ratio: float = 100.0
+    adalam_search_expansion: int = 4
+    adalam_ransac_iters: int = 128
+    adalam_min_inliers: int = 6
+    adalam_min_confidence: int = 200
+    adalam_orientation_difference_threshold: float = 30.0
+    adalam_scale_rate_threshold: float = 1.5
+    adalam_detected_scale_rate_threshold: float = 5.0
+    adalam_refit: bool = True
+    adalam_force_seed_mnn: bool = True
+
+
+@dataclass
 class LocalConfig:
     wildlife_tools_channels: list[str] = field(
         default_factory=lambda: [
@@ -156,8 +204,10 @@ class LocalConfig:
     pair_batch_size: int = 256
     pair_num_workers: int = 4
     count_thresholds: list[float] = field(default_factory=lambda: [0.3, 0.5, 0.7])
+    confidence_features: list[str] = field(default_factory=list)
     match_score_mode: str = "matches"  # {"matches", "match_ratio"}
     skip_matching: bool = False
+    kornia: KorniaMatcherConfig = field(default_factory=KorniaMatcherConfig)
     gating: GatingConfig = field(default_factory=GatingConfig)
     salamander_spot: SalamanderSpotConfig = field(default_factory=SalamanderSpotConfig)
 
@@ -172,7 +222,8 @@ class CalibrationConfig:
 
 @dataclass
 class FusionConfig:
-    method: str = "powell_linear"
+    method: str = "linear"
+    optimizer: str | None = "powell"  # {"powell", "random_dirichlet", "differential_evolution"}
     uncalibrated_local_normalization: str = "none"  # {"none", "minmax", "rank"}
     use_connectivity_in_objective: bool = True
     optimize_alpha: bool = True
@@ -182,6 +233,10 @@ class FusionConfig:
     weight_floor: float = 0.01
     entropy_reg: float = 0.005
     num_restarts: int = 2
+    random_search_samples: int = 128
+    de_maxiter: int = 40
+    de_popsize: int = 12
+    de_polish: bool = False
     logistic_c: float = 1.0
     logistic_max_iter: int = 1000
     logistic_class_weight: str | None = "balanced"
@@ -223,6 +278,70 @@ class RuntimeConfig:
 class LoggingConfig:
     save_dir: str = "./artifacts"
     wandb_project: str | None = None
+
+
+SUPPORTED_WILDLIFE_TOOLS_CHANNELS = {
+    "wt_superpoint_lg",
+    "wt_aliked_lg",
+    "wt_disk_lg",
+    "wt_sift_lg",
+    "wt_loftr",
+}
+
+SUPPORTED_KORNIA_CHANNELS = {
+    "kornia_keynet_adalam",
+    "kornia_keynet_smnn",
+    "kornia_disk_adalam",
+    "kornia_disk_smnn",
+    "kornia_disk_lg",
+}
+
+LEGACY_FUSION_METHOD_TO_OPTIMIZER = {
+    "powell_linear": "powell",
+}
+
+SUPPORTED_FUSION_METHODS = {
+    "linear",
+    "powell_linear",
+    "equal_average",
+    "wildfusion_average",
+    "logistic",
+    "xgboost",
+}
+
+SUPPORTED_LINEAR_FUSION_OPTIMIZERS = {
+    "powell",
+    "random_dirichlet",
+    "differential_evolution",
+}
+
+
+def normalize_fusion_method(method: str) -> str:
+    value = str(method).strip().lower()
+    if value == "powell_linear":
+        return "linear"
+    return value
+
+
+def resolve_fusion_method_optimizer(method: str, optimizer: str | None) -> tuple[str, str | None]:
+    raw_method = str(method).strip().lower()
+    raw_optimizer = str(optimizer).strip().lower() if optimizer is not None else None
+
+    if raw_method in LEGACY_FUSION_METHOD_TO_OPTIMIZER:
+        forced_optimizer = LEGACY_FUSION_METHOD_TO_OPTIMIZER[raw_method]
+        if raw_optimizer not in {None, "", forced_optimizer}:
+            raise ValueError(
+                "fusion.optimizer conflicts with legacy fusion.method alias "
+                f"{method!r}: expected {forced_optimizer!r}, got {optimizer!r}"
+            )
+        return "linear", forced_optimizer
+
+    normalized_method = normalize_fusion_method(raw_method)
+    if normalized_method == "linear":
+        if raw_optimizer in {None, ""}:
+            raw_optimizer = "powell"
+        return normalized_method, raw_optimizer
+    return normalized_method, raw_optimizer
 
 
 @dataclass
@@ -269,6 +388,34 @@ class PipelineConfig:
             _err(
                 f"retrieval.b must be <= retrieval.k, got b={self.retrieval.b}, k={self.retrieval.k}"
             )
+        rerank_method = str(self.retrieval.rerank.method).strip().lower()
+        supported_rerank = {
+            "none",
+            "off",
+            "disabled",
+            "k_reciprocal_jaccard",
+            "k-reciprocal-jaccard",
+            "k_reciprocal",
+        }
+        if rerank_method not in supported_rerank:
+            _err(
+                f"Unsupported retrieval.rerank.method='{self.retrieval.rerank.method}'. "
+                f"Supported: {sorted(supported_rerank)}"
+            )
+        if int(self.retrieval.rerank.k1) < 1:
+            _err(f"retrieval.rerank.k1 must be >= 1, got {self.retrieval.rerank.k1}")
+        if int(self.retrieval.rerank.k2) < 1:
+            _err(f"retrieval.rerank.k2 must be >= 1, got {self.retrieval.rerank.k2}")
+        if int(self.retrieval.rerank.k2) > int(self.retrieval.rerank.k1):
+            _err(
+                "retrieval.rerank.k2 must be <= retrieval.rerank.k1, got "
+                f"k2={self.retrieval.rerank.k2}, k1={self.retrieval.rerank.k1}"
+            )
+        if not (0.0 <= float(self.retrieval.rerank.lambda_value) <= 1.0):
+            _err(
+                "retrieval.rerank.lambda_value must be in [0, 1], got "
+                f"{self.retrieval.rerank.lambda_value}"
+            )
 
         # Split settings.
         strategy = str(self.data.split_strategy).strip().lower()
@@ -305,32 +452,69 @@ class PipelineConfig:
                 f"calibration.hard_negative_ratio must be in [0, 1], got {self.calibration.hard_negative_ratio}"
             )
         calibration_method = str(self.calibration.method).strip().lower()
-        supported_calibration = {"isotonic", "platt", "sigmoid", "logistic", "none", "off", "disabled"}
+        supported_calibration = {
+            "isotonic",
+            "isotonic_pchip",
+            "platt",
+            "sigmoid",
+            "logistic",
+            "none",
+            "off",
+            "disabled",
+        }
         if calibration_method not in supported_calibration:
             _err(
                 f"Unsupported calibration.method='{self.calibration.method}'. "
                 f"Supported: {sorted(supported_calibration)}"
             )
 
-        fusion_method = str(self.fusion.method).strip().lower()
-        supported_fusion = {"powell_linear", "equal_average", "wildfusion_average", "logistic", "xgboost"}
-        if fusion_method not in supported_fusion:
+        fusion_method_raw = str(self.fusion.method).strip().lower()
+        if fusion_method_raw not in SUPPORTED_FUSION_METHODS:
             _err(
                 f"Unsupported fusion.method='{self.fusion.method}'. "
-                f"Supported: {sorted(supported_fusion)}"
+                f"Supported: {sorted(SUPPORTED_FUSION_METHODS)}"
             )
-        local_norm = str(self.fusion.uncalibrated_local_normalization).strip().lower()
-        supported_local_norm = {"none", "minmax", "rank"}
-        if local_norm not in supported_local_norm:
-            _err(
-                "fusion.uncalibrated_local_normalization must be one of "
-                f"{sorted(supported_local_norm)}, got {self.fusion.uncalibrated_local_normalization!r}"
-            )
-        if fusion_method == "xgboost" and importlib.util.find_spec("xgboost") is None:
-            _err(
-                "fusion.method='xgboost' requires the optional dependency 'xgboost' "
-                "(install with `pip install xgboost`)."
-            )
+        else:
+            try:
+                fusion_method, fusion_optimizer = resolve_fusion_method_optimizer(
+                    self.fusion.method,
+                    self.fusion.optimizer,
+                )
+            except ValueError as exc:
+                _err(str(exc))
+                fusion_method = normalize_fusion_method(self.fusion.method)
+                fusion_optimizer = str(self.fusion.optimizer).strip().lower() if self.fusion.optimizer else None
+
+            local_norm = str(self.fusion.uncalibrated_local_normalization).strip().lower()
+            supported_local_norm = {"none", "minmax", "rank"}
+            if local_norm not in supported_local_norm:
+                _err(
+                    "fusion.uncalibrated_local_normalization must be one of "
+                    f"{sorted(supported_local_norm)}, got {self.fusion.uncalibrated_local_normalization!r}"
+                )
+            if fusion_method == "linear":
+                if fusion_optimizer not in SUPPORTED_LINEAR_FUSION_OPTIMIZERS:
+                    _err(
+                        "fusion.optimizer must be one of "
+                        f"{sorted(SUPPORTED_LINEAR_FUSION_OPTIMIZERS)} when fusion.method is linear, "
+                        f"got {self.fusion.optimizer!r}"
+                    )
+                if int(self.fusion.random_search_samples) < 1:
+                    _err(
+                        "fusion.random_search_samples must be >= 1, got "
+                        f"{self.fusion.random_search_samples}"
+                    )
+                if int(self.fusion.de_maxiter) < 1:
+                    _err(f"fusion.de_maxiter must be >= 1, got {self.fusion.de_maxiter}")
+                if int(self.fusion.de_popsize) < 2:
+                    _err(f"fusion.de_popsize must be >= 2, got {self.fusion.de_popsize}")
+                if int(self.fusion.num_restarts) < 1:
+                    _err(f"fusion.num_restarts must be >= 1, got {self.fusion.num_restarts}")
+            if fusion_method == "xgboost" and importlib.util.find_spec("xgboost") is None:
+                _err(
+                    "fusion.method='xgboost' requires the optional dependency 'xgboost' "
+                    "(install with `pip install xgboost`)."
+                )
 
         # Clustering constraints.
         clustering_method = str(self.clustering.method).strip().lower()
@@ -396,6 +580,33 @@ class PipelineConfig:
                 "preprocessing.seg_background_value must be in [0, 255], "
                 f"got {self.preprocessing.seg_background_value}"
             )
+        orientation = self.preprocessing.orientation
+        orientation_strategy = str(orientation.strategy).strip().lower()
+        if orientation_strategy not in {"metadata_label_rotation"}:
+            _err(
+                "preprocessing.orientation.strategy must be one of "
+                "['metadata_label_rotation'], got "
+                f"{orientation.strategy!r}"
+            )
+        canonical_target = str(orientation.canonical_target).strip().lower()
+        if canonical_target not in {"top", "right", "bottom", "left"}:
+            _err(
+                "preprocessing.orientation.canonical_target must be one of "
+                "['top', 'right', 'bottom', 'left'], got "
+                f"{orientation.canonical_target!r}"
+            )
+        fallback_mode = str(orientation.fallback_mode).strip().lower()
+        if fallback_mode not in {"passthrough", "error"}:
+            _err(
+                "preprocessing.orientation.fallback_mode must be one of "
+                "['error', 'passthrough'], got "
+                f"{orientation.fallback_mode!r}"
+            )
+        if bool(orientation.enabled) and not orientation.datasets:
+            _err(
+                "preprocessing.orientation.datasets must be non-empty when "
+                "preprocessing.orientation.enabled=true"
+            )
 
         # Simple bounds checks.
         resize_mode = str(self.global_.resize_mode).strip().lower()
@@ -413,6 +624,142 @@ class PipelineConfig:
             _err(f"local.local_max_kp must be >= 1, got {self.local.local_max_kp}")
         if int(self.local.kornia_max_kp) < 1:
             _err(f"local.kornia_max_kp must be >= 1, got {self.local.kornia_max_kp}")
+        if not self.local.count_thresholds:
+            _err("local.count_thresholds must be non-empty")
+        else:
+            bad_thresholds = [
+                float(value)
+                for value in self.local.count_thresholds
+                if not (0.0 <= float(value) <= 1.0)
+            ]
+            if bad_thresholds:
+                _err(
+                    "local.count_thresholds must contain only values in [0, 1], got "
+                    f"{bad_thresholds}"
+                )
+        allowed_confidence_features = {"sum_confidence", "mean_confidence"}
+        requested_confidence_features = {
+            str(value).strip().lower()
+            for value in self.local.confidence_features
+            if str(value).strip()
+        }
+        unknown_confidence_features = sorted(
+            requested_confidence_features - allowed_confidence_features
+        )
+        if unknown_confidence_features:
+            _err(
+                "local.confidence_features has unsupported entries: "
+                f"{unknown_confidence_features}. Supported: {sorted(allowed_confidence_features)}"
+            )
+        kornia_cfg = self.local.kornia
+        depth_conf = float(kornia_cfg.lightglue_depth_confidence)
+        width_conf = float(kornia_cfg.lightglue_width_confidence)
+        if depth_conf != -1.0 and not (0.0 <= depth_conf <= 1.0):
+            _err(
+                "local.kornia.lightglue_depth_confidence must be -1 or in [0, 1], got "
+                f"{kornia_cfg.lightglue_depth_confidence}"
+            )
+        if width_conf != -1.0 and not (0.0 <= width_conf <= 1.0):
+            _err(
+                "local.kornia.lightglue_width_confidence must be -1 or in [0, 1], got "
+                f"{kornia_cfg.lightglue_width_confidence}"
+            )
+        if not (0.0 <= float(kornia_cfg.lightglue_filter_threshold) <= 1.0):
+            _err(
+                "local.kornia.lightglue_filter_threshold must be in [0, 1], got "
+                f"{kornia_cfg.lightglue_filter_threshold}"
+            )
+        if kornia_cfg.lightglue_n_layers is not None and int(kornia_cfg.lightglue_n_layers) < 1:
+            _err(
+                "local.kornia.lightglue_n_layers must be >= 1 when set, got "
+                f"{kornia_cfg.lightglue_n_layers}"
+            )
+        compile_mode = str(kornia_cfg.lightglue_compile_mode).strip()
+        if not compile_mode:
+            _err("local.kornia.lightglue_compile_mode must be non-empty")
+        static_lengths = list(kornia_cfg.lightglue_compile_static_lengths)
+        if not static_lengths:
+            _err("local.kornia.lightglue_compile_static_lengths must be non-empty")
+        elif any(int(x) < 1 for x in static_lengths):
+            _err(
+                "local.kornia.lightglue_compile_static_lengths must contain positive integers, got "
+                f"{kornia_cfg.lightglue_compile_static_lengths}"
+            )
+        if float(kornia_cfg.smnn_threshold) <= 0.0:
+            _err(f"local.kornia.smnn_threshold must be > 0, got {kornia_cfg.smnn_threshold}")
+        if float(kornia_cfg.adalam_area_ratio) <= 0.0:
+            _err(f"local.kornia.adalam_area_ratio must be > 0, got {kornia_cfg.adalam_area_ratio}")
+        if int(kornia_cfg.adalam_search_expansion) < 1:
+            _err(
+                "local.kornia.adalam_search_expansion must be >= 1, got "
+                f"{kornia_cfg.adalam_search_expansion}"
+            )
+        if int(kornia_cfg.adalam_ransac_iters) < 1:
+            _err(
+                "local.kornia.adalam_ransac_iters must be >= 1, got "
+                f"{kornia_cfg.adalam_ransac_iters}"
+            )
+        if int(kornia_cfg.adalam_min_inliers) < 1:
+            _err(
+                "local.kornia.adalam_min_inliers must be >= 1, got "
+                f"{kornia_cfg.adalam_min_inliers}"
+            )
+        if int(kornia_cfg.adalam_min_confidence) < 1:
+            _err(
+                "local.kornia.adalam_min_confidence must be >= 1, got "
+                f"{kornia_cfg.adalam_min_confidence}"
+            )
+        if float(kornia_cfg.adalam_orientation_difference_threshold) < 0.0:
+            _err(
+                "local.kornia.adalam_orientation_difference_threshold must be >= 0, got "
+                f"{kornia_cfg.adalam_orientation_difference_threshold}"
+            )
+        if float(kornia_cfg.adalam_scale_rate_threshold) <= 0.0:
+            _err(
+                "local.kornia.adalam_scale_rate_threshold must be > 0, got "
+                f"{kornia_cfg.adalam_scale_rate_threshold}"
+            )
+        if float(kornia_cfg.adalam_detected_scale_rate_threshold) <= 0.0:
+            _err(
+                "local.kornia.adalam_detected_scale_rate_threshold must be > 0, got "
+                f"{kornia_cfg.adalam_detected_scale_rate_threshold}"
+            )
+        requested_wt = {str(x).strip() for x in self.local.wildlife_tools_channels if str(x).strip()}
+        unknown_wt = sorted(requested_wt - SUPPORTED_WILDLIFE_TOOLS_CHANNELS)
+        if unknown_wt:
+            _err(
+                "local.wildlife_tools_channels has unsupported entries: "
+                f"{unknown_wt}. Supported: {sorted(SUPPORTED_WILDLIFE_TOOLS_CHANNELS)}"
+            )
+        requested_kornia = {str(x).strip() for x in self.local.kornia_channels if str(x).strip()}
+        unknown_kornia = sorted(requested_kornia - SUPPORTED_KORNIA_CHANNELS)
+        if unknown_kornia:
+            _err(
+                "local.kornia_channels has unsupported entries: "
+                f"{unknown_kornia}. Supported: {sorted(SUPPORTED_KORNIA_CHANNELS)}"
+            )
+        if requested_kornia:
+            import warnings
+
+            default_local = LocalConfig()
+            if int(self.local.pair_batch_size) != int(default_local.pair_batch_size):
+                warnings.warn(
+                    "local.pair_batch_size only affects wildlife-tools local channels; "
+                    "it does not affect Kornia channels.",
+                    stacklevel=2,
+                )
+            if int(self.local.pair_num_workers) != int(default_local.pair_num_workers):
+                warnings.warn(
+                    "local.pair_num_workers only affects wildlife-tools local channels; "
+                    "it does not affect Kornia channels.",
+                    stacklevel=2,
+                )
+            if int(self.local.local_max_kp) != int(default_local.local_max_kp):
+                warnings.warn(
+                    "local.local_max_kp only affects wildlife-tools local channels; "
+                    "Kornia channels use local.kornia_max_kp.",
+                    stacklevel=2,
+                )
         local_score_mode = str(self.local.match_score_mode).strip().lower()
         if local_score_mode not in {"matches", "match_ratio"}:
             _err(

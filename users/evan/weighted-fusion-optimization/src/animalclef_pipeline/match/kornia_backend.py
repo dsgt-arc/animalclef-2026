@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import time
+from typing import Any
 
 import cv2
 import numpy as np
@@ -15,6 +16,7 @@ from ..logging import log as _log
 from ..preprocess import compose_image_transforms
 from .base import PairwiseMatcher
 from .features import match_count_from_indices, match_score_from_stats, summarize_match_stats
+from .lightglue import build_kornia_lightglue_matcher
 
 
 @dataclass
@@ -22,6 +24,7 @@ class KorniaChannelSpec:
     name: str
     extractor_type: str
     matcher_type: str
+    lightglue_features: str | None = None
 
 
 class KorniaLocalChannel(PairwiseMatcher):
@@ -33,6 +36,12 @@ class KorniaLocalChannel(PairwiseMatcher):
         device: str,
         *,
         score_mode: str = "matches",
+        smnn_threshold: float = 0.95,
+        adalam_config: dict[str, Any] | None = None,
+        lightglue_params: dict[str, Any] | None = None,
+        lightglue_compile: bool = False,
+        lightglue_compile_mode: str = "reduce-overhead",
+        lightglue_compile_static_lengths: tuple[int, ...] = (256, 512, 768, 1024, 1280, 1536),
     ):
         import kornia.feature as KF
 
@@ -41,7 +50,10 @@ class KorniaLocalChannel(PairwiseMatcher):
         self.resize_long_edge = resize_long_edge
         self.device = device
         self.score_mode = str(score_mode)
+        self.smnn_threshold = float(smnn_threshold)
+        self.adalam_config = dict(adalam_config or {})
         self._kf = KF
+        self.matcher = None
 
         if spec.extractor_type == "keynet":
             self.extractor = KF.KeyNetAffNetHardNet(
@@ -55,6 +67,21 @@ class KorniaLocalChannel(PairwiseMatcher):
             self._disk = KF.DISK.from_pretrained("depth").to(device).eval()
         else:
             raise ValueError(f"Unknown extractor_type: {spec.extractor_type}")
+
+        if spec.matcher_type == "lightglue":
+            if not spec.lightglue_features:
+                raise ValueError(
+                    f"Channel {spec.name} uses matcher_type='lightglue' but does not define "
+                    "spec.lightglue_features"
+                )
+            self.matcher = build_kornia_lightglue_matcher(
+                spec.lightglue_features,
+                device=device,
+                params=lightglue_params,
+                compile_enabled=bool(lightglue_compile),
+                compile_mode=str(lightglue_compile_mode),
+                compile_static_lengths=lightglue_compile_static_lengths,
+            )
 
         self._cache: dict[int, tuple[torch.Tensor, torch.Tensor, tuple[int, int]]] = {}
 
@@ -241,11 +268,25 @@ class KorniaLocalChannel(PairwiseMatcher):
                     b,
                     lafs_a,
                     lafs_b,
+                    config=self.adalam_config,
                     hw1=(int(hw_a[0]), int(hw_a[1])),
                     hw2=(int(hw_b[0]), int(hw_b[1])),
                 )
             elif self.spec.matcher_type == "smnn":
-                _, idxs = self._kf.match_smnn(a, b, th=0.95)
+                _, idxs = self._kf.match_smnn(a, b, th=self.smnn_threshold)
+            elif self.spec.matcher_type == "lightglue":
+                if self.matcher is None:
+                    raise RuntimeError(
+                        f"Kornia channel {self.spec.name} is missing a LightGlue matcher instance"
+                    )
+                _, idxs = self.matcher(
+                    a,
+                    b,
+                    lafs_a,
+                    lafs_b,
+                    hw1=(int(hw_a[0]), int(hw_a[1])),
+                    hw2=(int(hw_b[0]), int(hw_b[1])),
+                )
             else:
                 raise ValueError(f"Unknown matcher_type: {self.spec.matcher_type}")
 
@@ -300,12 +341,40 @@ class KorniaLocalChannel(PairwiseMatcher):
 def build_kornia_channels(cfg: LocalConfig, device: str) -> dict[str, KorniaLocalChannel]:
     requested = set(cfg.kornia_channels)
     out: dict[str, KorniaLocalChannel] = {}
+    lightglue_params: dict[str, Any] = {
+        "depth_confidence": float(cfg.kornia.lightglue_depth_confidence),
+        "width_confidence": float(cfg.kornia.lightglue_width_confidence),
+        "filter_threshold": float(cfg.kornia.lightglue_filter_threshold),
+        "flash": bool(cfg.kornia.lightglue_flash),
+        "mp": bool(cfg.kornia.lightglue_mp),
+    }
+    if cfg.kornia.lightglue_n_layers is not None:
+        lightglue_params["n_layers"] = int(cfg.kornia.lightglue_n_layers)
+    adalam_config: dict[str, Any] = {
+        "area_ratio": float(cfg.kornia.adalam_area_ratio),
+        "search_expansion": int(cfg.kornia.adalam_search_expansion),
+        "ransac_iters": int(cfg.kornia.adalam_ransac_iters),
+        "min_inliers": int(cfg.kornia.adalam_min_inliers),
+        "min_confidence": int(cfg.kornia.adalam_min_confidence),
+        "orientation_difference_threshold": float(cfg.kornia.adalam_orientation_difference_threshold),
+        "scale_rate_threshold": float(cfg.kornia.adalam_scale_rate_threshold),
+        "detected_scale_rate_threshold": float(cfg.kornia.adalam_detected_scale_rate_threshold),
+        "refit": bool(cfg.kornia.adalam_refit),
+        "force_seed_mnn": bool(cfg.kornia.adalam_force_seed_mnn),
+        "device": torch.device(device),
+    }
 
     mapping = {
         "kornia_keynet_adalam": KorniaChannelSpec("kornia_keynet_adalam", "keynet", "adalam"),
         "kornia_keynet_smnn": KorniaChannelSpec("kornia_keynet_smnn", "keynet", "smnn"),
         "kornia_disk_adalam": KorniaChannelSpec("kornia_disk_adalam", "disk", "adalam"),
         "kornia_disk_smnn": KorniaChannelSpec("kornia_disk_smnn", "disk", "smnn"),
+        "kornia_disk_lg": KorniaChannelSpec(
+            "kornia_disk_lg",
+            "disk",
+            "lightglue",
+            lightglue_features="disk",
+        ),
     }
 
     for name in sorted(requested):
@@ -317,6 +386,12 @@ def build_kornia_channels(cfg: LocalConfig, device: str) -> dict[str, KorniaLoca
             resize_long_edge=cfg.local_resize_long_edge,
             device=device,
             score_mode=cfg.match_score_mode,
+            smnn_threshold=cfg.kornia.smnn_threshold,
+            adalam_config=adalam_config if mapping[name].matcher_type == "adalam" else None,
+            lightglue_params=lightglue_params if mapping[name].matcher_type == "lightglue" else None,
+            lightglue_compile=bool(cfg.kornia.lightglue_compile),
+            lightglue_compile_mode=str(cfg.kornia.lightglue_compile_mode),
+            lightglue_compile_static_lengths=tuple(int(x) for x in cfg.kornia.lightglue_compile_static_lengths),
         )
     return out
 
@@ -327,6 +402,7 @@ def compute_kornia_matrices(
     root: str,
     pairs: list[tuple[int, int]],
     pre_transform: object | None = None,
+    row_transform: object | None = None,
     *,
     spot_masks_fullres: list[np.ndarray] | None = None,
     spot_channel_names: set[str] | None = None,
@@ -340,6 +416,7 @@ def compute_kornia_matrices(
         root=root,
         transform=compose_image_transforms(pre_transform, tensor_transform),
         load_label=True,
+        row_transform=row_transform,
     )
     out: dict[str, np.ndarray] = {}
     spot_names = set(spot_channel_names or set())

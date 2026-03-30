@@ -1,0 +1,75 @@
++ cd /mnt/beegfs/projects/esmit61/animalclef-2026/users/evan/weighted-fusion-optimization
++ [[ -n 27865 ]]
++ export TMPDIR=/tmp/animalclef-esmit61-27865
++ TMPDIR=/tmp/animalclef-esmit61-27865
++ mkdir -p /tmp/animalclef-esmit61-27865
++ export UV_PROJECT_ENVIRONMENT=/tmp/animalclef-esmit61-27865/.venv
++ UV_PROJECT_ENVIRONMENT=/tmp/animalclef-esmit61-27865/.venv
++ export UV_LINK_MODE=copy
++ UV_LINK_MODE=copy
++ export HF_HOME=/home/esmit61/scratch/animalclef-2026/hf_cache
++ HF_HOME=/home/esmit61/scratch/animalclef-2026/hf_cache
++ export TORCH_HOME=/home/esmit61/scratch/animalclef-2026/torch_cache
++ TORCH_HOME=/home/esmit61/scratch/animalclef-2026/torch_cache
++ mkdir -p /home/esmit61/scratch/animalclef-2026/hf_cache /home/esmit61/scratch/animalclef-2026/torch_cache
++ RUN_DIR=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation
++ ART_DIR=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts
++ LOG_PATH=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ BASELINE_DIR=experiments/01-baseline/001-baseline-megadescriptor/artifacts
++ BASELINE_COMPARE_SCRIPT=experiments/02-preprocessing/005-salamander-spot-baseline-comparison/scripts/compare_against_baseline.py
++ BODY_RATIO_CONFIG=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/config.yaml
++ RAW_COUNT_CONFIG=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/raw-count.yaml
++ RAW_RATIO_CONFIG=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/raw-ratio.yaml
++ BODY_COUNT_CONFIG=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/body-count.yaml
++ RAW_COUNT_DIR=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/raw-count
++ RAW_RATIO_DIR=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/raw-ratio
++ BODY_COUNT_DIR=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/body-count
++ BODY_RATIO_DIR=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/body-ratio
++ rm -rf experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/experiment_registry.jsonl
++ mkdir -p experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts
++ echo '=== raw-count ==='
++ tee experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ run_variant experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/raw-count.yaml experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/raw-count
++ local config_path=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/raw-count.yaml
++ local output_dir=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/raw-count
++ uv run python -u -m animalclef_pipeline run --config experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/raw-count.yaml --output-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/raw-count
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ uv run python experiments/02-preprocessing/005-salamander-spot-baseline-comparison/scripts/compare_against_baseline.py --baseline-dir experiments/01-baseline/001-baseline-megadescriptor/artifacts --candidate-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/raw-count --dataset SalamanderID2025
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ uv run python -u -m animalclef_pipeline pair-bench --config experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/raw-count.yaml --output-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/raw-count/pair_benchmark
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ echo '=== raw-ratio ==='
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ run_variant experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/raw-ratio.yaml experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/raw-ratio
++ local config_path=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/raw-ratio.yaml
++ local output_dir=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/raw-ratio
++ uv run python -u -m animalclef_pipeline run --config experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/raw-ratio.yaml --output-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/raw-ratio
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ uv run python experiments/02-preprocessing/005-salamander-spot-baseline-comparison/scripts/compare_against_baseline.py --baseline-dir experiments/01-baseline/001-baseline-megadescriptor/artifacts --candidate-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/raw-ratio --dataset SalamanderID2025
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ uv run python -u -m animalclef_pipeline pair-bench --config experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/raw-ratio.yaml --output-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/raw-ratio/pair_benchmark
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ echo '=== body-count ==='
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ run_variant experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/body-count.yaml experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/body-count
++ local config_path=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/body-count.yaml
++ local output_dir=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/body-count
++ uv run python -u -m animalclef_pipeline run --config experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/body-count.yaml --output-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/body-count
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ uv run python experiments/02-preprocessing/005-salamander-spot-baseline-comparison/scripts/compare_against_baseline.py --baseline-dir experiments/01-baseline/001-baseline-megadescriptor/artifacts --candidate-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/body-count --dataset SalamanderID2025
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ uv run python -u -m animalclef_pipeline pair-bench --config experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/configs/body-count.yaml --output-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/body-count/pair_benchmark
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ echo '=== body-ratio ==='
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ run_variant experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/config.yaml experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/body-ratio
++ local config_path=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/config.yaml
++ local output_dir=experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/body-ratio
++ uv run python -u -m animalclef_pipeline run --config experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/config.yaml --output-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/body-ratio
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ uv run python experiments/02-preprocessing/005-salamander-spot-baseline-comparison/scripts/compare_against_baseline.py --baseline-dir experiments/01-baseline/001-baseline-megadescriptor/artifacts --candidate-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/body-ratio --dataset SalamanderID2025
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ uv run python -u -m animalclef_pipeline pair-bench --config experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/config.yaml --output-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/body-ratio/pair_benchmark
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log
++ uv run python experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/scripts/compare_aliked_body_score_variants.py --raw-count-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/raw-count --raw-ratio-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/raw-ratio --body-count-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/body-count --body-ratio-dir experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/body-ratio --dataset SalamanderID2025
++ tee -a experiments/02-preprocessing/006-salamander-aliked-body-score-ablation/artifacts/run-27865.log

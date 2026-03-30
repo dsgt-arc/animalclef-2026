@@ -1,0 +1,91 @@
+experiment:
+  name: "007-salamander-hybrid-arcface-sam3-probe"
+  seed: 42
+
+data:
+  root_dir: "~/scratch/animalclef2026"
+  dataset: "SalamanderID2025"
+  cv_n_splits: 5
+  folds: [0]
+
+preprocessing:
+  mode: "sam3_masked_rgb_square_pad"
+  seg_backend: "sam3"
+  sam3_model_id: "facebook/sam3"
+  seg_device: "cuda"
+  seg_background_value: 0
+  seg_crop_margin_frac: 0.08
+  seg_min_mask_area_ratio: 0.0005
+
+global:
+  megadescriptor_model: "hf-hub:BVRA/MegaDescriptor-L-384"
+  miew_model_tag: "conservationxlabs/miewid-msv3"
+  megadescriptor_dim: 1536
+  miew_dim: 2152
+  megadescriptor_image_size: 384
+  miew_image_size: 440
+  batch_size: 32
+  tta_hflip: false
+  tta_vflip: true
+  resize_mode: "stretch"
+  resize_pad_fill: 0
+
+candidates:
+  top_k_miew: 200
+  top_k_megadescriptor: 100
+  top_k_arcface: 100
+  use_arcface_candidates: true
+
+local:
+  enabled: true
+  wildlife_tools_channels:
+    - "wt_superpoint_lg"
+    - "wt_aliked_lg"
+    - "wt_disk_lg"
+    - "wt_sift_lg"
+  kornia_channels:
+    - "kornia_keynet_adalam"
+    - "kornia_disk_adalam"
+    - "kornia_keynet_smnn"
+    - "kornia_disk_smnn"
+  local_resize_long_edge: 512
+  local_max_kp: 2048
+  kornia_max_kp: 2048
+  pair_batch_size: 32
+  pair_num_workers: 32
+  count_thresholds: [0.3]
+  match_score_mode: "matches"
+
+calibration:
+  enabled: true
+
+fusion:
+  optimize_weights: true
+  xgboost:
+    enabled: true
+    max_depth: 6
+    eta: 0.15
+    gamma: 2.0
+    n_rounds: 300
+    blend_alpha: 0.6
+
+arcface:
+  enabled: true
+  embedding_dim: 3688
+  s: 30.0
+  m: 0.35
+  warmup_epochs: 2
+  finetune_epochs: 18
+  warmup_lr: 0.001
+  lr: 0.0005
+  weight_decay: 0.0001
+  batch_size: 16
+
+clustering:
+  linkage: "average"
+
+runtime:
+  device: "cuda"
+
+output:
+  output_dir: "experiments/10-species-specialized/007-salamander-hybrid-arcface-sam3-probe/artifacts/scout"

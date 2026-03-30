@@ -1,8 +1,17 @@
 # Proposal: 006-salamander-aliked-body-score-ablation
 
-**Status**: proposed
+**Status**: pending rerun
 **Created**: 2026-03-10
+**Completed**: pending
 **Author**: Codex
+
+## Outcome
+
+The prior 2026-03-11 run has been invalidated and its artifacts were removed.
+
+Root cause: the body-masked wildlife-tools path was extracting ALIKED features on the unmasked image and only filtering keypoints after extraction. This experiment has been updated so the body mask is applied to the image before ALIKED extraction, with the square mask kept as a post-extraction safety filter.
+
+The experiment now needs a clean rerun before any raw-vs-body conclusion is trusted.
 
 ## Hypothesis
 
@@ -16,7 +25,7 @@ Experiment 5 showed:
 - `ALIKED` is the only local matcher worth keeping in a diagnostic-first run
 - the local score path still rewards raw counts rather than normalized match quality
 
-This experiment isolates that scoring question before changing framing, resolution, calibration, or fusion.
+The original version of this experiment tried to isolate that scoring question, but the body-masked implementation was wrong for the intended hypothesis. The corrected rerun keeps the same 2x2 ablation while fixing the local body view so masking happens before feature extraction.
 
 ## Method
 
@@ -39,11 +48,12 @@ Use only `wt_aliked_lg` as the local matcher. Keep the global setup identical to
 
 ### Procedure
 
-1. Add `local.match_score_mode` with allowed values `matches` and `match_ratio`.
-2. Make wildlife-tools and Kornia local channels honor that score mode.
-3. Run four variants: `raw-count`, `raw-ratio`, `body-count`, `body-ratio`.
-4. Generate pair benchmarks and clustering summaries for each variant.
-5. Compare the four-way matrix against both raw-count and the A0 baseline.
+1. Keep `local.match_score_mode` with allowed values `matches` and `match_ratio`.
+2. Run wildlife-tools body masking in the corrected order: segment body, mask image, then extract ALIKED features.
+3. Keep the square body mask as a post-extraction guard so any off-body keypoints introduced by interpolation are still removed.
+4. Run four variants: `raw-count`, `raw-ratio`, `body-count`, `body-ratio`.
+5. Generate pair benchmarks and clustering summaries for each variant.
+6. Compare the four-way matrix against both raw-count and the A0 baseline.
 
 ### Variables
 
@@ -70,10 +80,10 @@ Use only `wt_aliked_lg` as the local matcher. Keep the global setup identical to
 
 ### Success Criteria
 
-- **Confirm if**: `body-ratio` beats `body-count` on ALIKED pair-benchmark ROC-AUC and PR-AUC, and improves or preserves validation clustering.
+- **Confirm if**: `body-ratio` beats `body-count` on ALIKED pair-benchmark ROC-AUC and PR-AUC, and improves or preserves validation clustering under true segment-first ALIKED extraction.
 - **Reject if**: `match_ratio` does not improve the body variant over count-based scoring.
 
 ## Limitations
 
-- This experiment does not test body crop or higher local resolution.
+- This experiment still does not test body crop or higher local resolution.
 - This experiment does not retune calibration or fusion.

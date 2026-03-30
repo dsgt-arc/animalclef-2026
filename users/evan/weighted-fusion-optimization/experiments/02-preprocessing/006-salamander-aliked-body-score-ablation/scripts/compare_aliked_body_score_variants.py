@@ -35,6 +35,12 @@ PAIR_METRICS = [
     "finite_score_rate",
 ]
 
+PAIR_DELTA_METRICS = [
+    "roc_auc",
+    "pr_auc",
+    "finite_score_rate",
+]
+
 VARIANT_ORDER = ["raw_count", "raw_ratio", "body_count", "body_ratio"]
 MATCHER_PREFIXES = {
     "global": "global",
@@ -181,7 +187,13 @@ def _matcher_table_lines(variants: dict[str, dict[str, Any]], matcher_label: str
         lines.append(
             f"| {metric} | {_fmt(values[0])} | {_fmt(values[1])} | {_fmt(values[2])} | {_fmt(values[3])} |"
         )
-    lines.append("")
+    lines.extend(
+        [
+            "",
+            "Score means are shown for within-variant context only; delta tables below are limited to comparable rank-based metrics.",
+            "",
+        ]
+    )
     lines.extend(
         _delta_table_lines(
             f"{matcher_label} Deltas",
@@ -190,7 +202,7 @@ def _matcher_table_lines(variants: dict[str, dict[str, Any]], matcher_label: str
                 for name in VARIANT_ORDER
             },
             "metrics",
-            PAIR_METRICS,
+            PAIR_DELTA_METRICS,
         )
     )
     return lines
@@ -215,7 +227,7 @@ def _build_report(variants: dict[str, dict[str, Any]], *, dataset: str, dirs: di
                         variants["raw_ratio"]["pair_benchmark"]["wt_aliked_lg"]["metrics"].get(metric),
                         variants["raw_count"]["pair_benchmark"]["wt_aliked_lg"]["metrics"].get(metric),
                     )
-                    for metric in PAIR_METRICS
+                    for metric in PAIR_DELTA_METRICS
                 },
             },
             "body": {
@@ -231,7 +243,7 @@ def _build_report(variants: dict[str, dict[str, Any]], *, dataset: str, dirs: di
                         variants["body_ratio"]["pair_benchmark"]["wt_aliked_lg"]["metrics"].get(metric),
                         variants["body_count"]["pair_benchmark"]["wt_aliked_lg"]["metrics"].get(metric),
                     )
-                    for metric in PAIR_METRICS
+                    for metric in PAIR_DELTA_METRICS
                 },
             },
         },
@@ -255,7 +267,13 @@ def _build_markdown(report: dict[str, Any]) -> str:
             f"score=`{run['match_score_mode']}`, "
             f"fusion/backend=`{run['fusion_method']}`/`{run['backend']}`"
         )
-    lines.append("")
+    lines.extend(
+        [
+            "",
+            "Pair-benchmark note: `score_mean_pos` and `score_mean_neg` are scale-dependent across `matches` and `match_ratio`, so cross-mode deltas are omitted.",
+            "",
+        ]
+    )
     lines.extend(_metric_table_lines("Validation Metrics", variants, "val", VAL_METRICS))
     lines.extend(_delta_table_lines("Validation Deltas", variants, "val", VAL_METRICS))
     lines.extend(_matcher_table_lines(variants, "global"))

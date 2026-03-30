@@ -42,6 +42,7 @@ def run_embedding(
     pipes,
     view_modes: list[str],
     pool_method: str,
+    row_transform: object | None = None,
 ) -> np.ndarray:
     """Compute pooled global similarity across one or more preprocessing views."""
     view_sims: list[np.ndarray] = []
@@ -50,12 +51,14 @@ def run_embedding(
             cfg.preprocessing,
             mode,
             runtime_device=cfg.runtime.device,
+            dataset_name=dataset_name,
         )
         sim, _ = compute_global_similarity(
             meta_df,
             root=root,
             pipes=pipes,
             pre_transform=view_tf,
+            row_transform=row_transform,
         )
         view_sims.append(np.asarray(sim, dtype=np.float32))
 

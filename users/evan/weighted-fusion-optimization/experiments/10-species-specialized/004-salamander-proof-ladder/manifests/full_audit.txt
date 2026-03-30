@@ -1,0 +1,9 @@
+# Wider Salamander-only ARI audit order, including reviewed near-miss branches.
+experiments/10-species-specialized/004-salamander-proof-ladder/configs/01-a0-baseline-salamander-cv.yaml
+experiments/10-species-specialized/004-salamander-proof-ladder/configs/02-a0-tta-hflip-vflip-salamander-cv.yaml
+experiments/10-species-specialized/004-salamander-proof-ladder/configs/03-squarepad-preprocessing-cv.yaml
+experiments/10-species-specialized/004-salamander-proof-ladder/configs/04-body-ratio-nontta-cv.yaml
+experiments/10-species-specialized/004-salamander-proof-ladder/configs/05-raw-tta-vflip-cv.yaml
+experiments/10-species-specialized/004-salamander-proof-ladder/configs/06-body-tta-vflip-cv.yaml
+experiments/10-species-specialized/004-salamander-proof-ladder/configs/07-rawavg-multiview-cv.yaml
+experiments/10-species-specialized/004-salamander-proof-ladder/configs/08-aliked-op-le448-kp1536-cv.yaml

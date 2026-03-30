@@ -1,0 +1,69 @@
+experiment:
+  name: "001-k-mutual-components-k050-mutual-off"
+  seed: 42
+
+data:
+  root_dir: "~/scratch/animalclef2026"
+  datasets: ["LynxID2025", "SalamanderID2025", "SeaTurtleID2022", "TexasHornedLizards"]
+  split_strategy: "identity_group_kfold"
+  cv_n_splits: 5
+  cv_fold_index: 0
+  nested_tuning: true
+  inner_cv_n_splits: 3
+  inner_cv_fold_index: 0
+  dataset_caps:
+    LynxID2025:
+      calib_max_per_id: 4
+      calib_max_total: 280
+      val_max_per_id: 8
+      val_max_total: 420
+    SalamanderID2025:
+      calib_max_per_id: 6
+      calib_max_total: 420
+      val_max_per_id: 6
+      val_max_total: 600
+    SeaTurtleID2022:
+      calib_max_per_id: 8
+      calib_max_total: 520
+      val_max_per_id: 8
+      val_max_total: 800
+
+preprocessing:
+  default_mode: "none"
+
+global:
+  primary_model: "megadescriptor-l-384"
+  secondary_model: null
+  tta_hflip: false
+  mega_model_name: "hf-hub:BVRA/MegaDescriptor-L-384"
+  mega_image_size: 384
+  batch_size: 64
+  num_workers: 4
+
+retrieval:
+  k: 50
+  b: 50
+  mutual_knn: false
+
+local:
+  skip_matching: true
+  wildlife_tools_channels: []
+  kornia_channels: []
+
+calibration:
+  method: "none"
+
+fusion:
+  method: "equal_average"
+  alpha_initial: 0.0
+
+clustering:
+  method: "components"
+  components_threshold_grid: [0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.92, 0.94, 0.96]
+
+runtime:
+  device: "cuda"
+
+logging:
+  save_dir: "experiments/04-retrieval-graph/001-k-mutual-components-sweep/artifacts"
+  wandb_project: null

@@ -16,6 +16,16 @@ python scripts/segmentation/segment_salamanders.py \
 # Quick test (4 images)
 python scripts/segmentation/segment_salamanders.py \
   --root-dir ~/scratch/animalclef2026 --limit 4
+
+# SeaTurtle visual QA (offline-friendly if SAM3 is already cached locally)
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+python scripts/segmentation/visualize_dataset_segmentation.py \
+  ~/scratch/animalclef2026 \
+  --dataset SeaTurtleID2022 \
+  --mode sam3_masked_rgb_square_pad_fullframe \
+  --n 4 \
+  --seg-device 0 \
+  --sam3-model-id /home/esmit61/scratch/.cache/huggingface/hub/models--facebook--sam3/snapshots/3c879f39826c281e95690f02c7821c4de09afae7
 ```
 
 ## What it does
@@ -45,3 +55,4 @@ python scripts/segmentation/segment_salamanders.py \
 - `run_yolo_train.py` — train YOLO segmentation model from exported dataset
 - `predict_yolo_from_results.py` — run YOLO prediction using best checkpoint
 - `compare_salamander_ari.py` — ARI comparison across segmentation views
+- `visualize_dataset_segmentation.py` — dataset-agnostic visual QA for preprocessing masks; works with the new dataset-aware SAM3 prompt defaults, including `SeaTurtleID2022`

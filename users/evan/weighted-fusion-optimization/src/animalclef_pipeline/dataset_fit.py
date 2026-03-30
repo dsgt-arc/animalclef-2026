@@ -11,14 +11,14 @@ Within one dataset/fold, this stage performs:
 """
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
 
 from .calibrate.pipeline import apply_calibrator
 from .cluster import default_cluster_params, normalize_clustering_method
-from .config import PipelineConfig
+from .config import PipelineConfig, SUPPORTED_FUSION_METHODS, normalize_fusion_method
 from .eval import graph_edge_diagnostics
 from .logging import log as _log
 from .stages import (
@@ -37,15 +37,6 @@ from .stages import (
 )
 from .dataset_split import DatasetSplitState
 
-SUPPORTED_FUSION_METHODS = {
-    "powell_linear",
-    "equal_average",
-    "wildfusion_average",
-    "logistic",
-    "xgboost",
-}
-
-
 @dataclass
 class DatasetFitState:
     cluster_model: FittedClusteringModel
@@ -59,6 +50,8 @@ class DatasetFitState:
     val_pairs_n: int
     val_local_pairs_n: int
     val_graph_diag: dict[str, float | int | None] | None
+    calib_rerank_metadata: dict[str, object] = field(default_factory=dict)
+    val_rerank_metadata: dict[str, object] = field(default_factory=dict)
     refit_on_full_val: bool = False
 
 
@@ -185,6 +178,8 @@ def fit_dataset_model(
         wt_channels=wt_channels,
         kornia_channels=kornia_channels,
         pre_transform=split_state.pre_transform,
+        global_row_transform=split_state.global_row_transform,
+        local_row_transform=split_state.local_row_transform,
         global_view_modes=split_state.global_view_modes,
         global_view_pool=split_state.global_view_pool,
     )
@@ -193,6 +188,7 @@ def fit_dataset_model(
     val_local_pairs_n = 0
     b_effective = int(calib_result.b_effective)
     val_graph_diag: dict[str, float | int | None] | None = None
+    val_rerank_metadata: dict[str, object] = {}
     refit_on_full_val = False
     split_state.split_info["deployment_refit_on_full_val"] = False
 
@@ -209,7 +205,7 @@ def fit_dataset_model(
         tuning_score=0.0,
     )
     fusion_model = FittedFusionModel(
-        method=fusion_method,
+        method=normalize_fusion_method(fusion_method),
         alpha=float(cfg.fusion.alpha_initial),
     )
     val_metrics: dict[str, object] = {}
@@ -241,6 +237,7 @@ def fit_dataset_model(
             pipes=global_pipes,
             view_modes=split_state.global_view_modes,
             pool_method=split_state.global_view_pool,
+            row_transform=split_state.global_row_transform,
         )
         _log(f"[{ds_name}] Validation global similarity done in {time.perf_counter() - t0:.1f}s")
         val_global = apply_calibrator(val_global_raw, calib_result.global_calibrator)
@@ -252,11 +249,13 @@ def fit_dataset_model(
             k=cfg.retrieval.k,
             b=cfg.retrieval.b,
             mutual_knn=cfg.retrieval.mutual_knn,
+            rerank_cfg=cfg.retrieval.rerank,
             with_connectivity=True,
         )
         val_pairs_n = int(len(val_shortlist.pairs))
         b_effective = int(val_shortlist.b_effective)
         val_local_pairs_n = int(len(val_shortlist.local_pairs))
+        val_rerank_metadata = dict(val_shortlist.rerank_metadata)
         _log(
             f"[{ds_name}] Validation KNN graph done in {time.perf_counter() - t0:.1f}s "
             f"with {val_pairs_n} pairs"
@@ -277,12 +276,14 @@ def fit_dataset_model(
         val_local_raw = run_local_matching(
             ds_name=ds_name,
             stage="validation",
+            score_mode=cfg.local.match_score_mode,
             wt_channels=wt_channels,
             kornia_channels=kornia_channels,
             meta_df=val_df,
             root=dataset_root,
             pairs=val_shortlist.local_pairs,
             pre_transform=split_state.pre_transform,
+            row_transform=split_state.local_row_transform,
             gating_enabled=bool(cfg.local.gating.enabled),
             gating_low=float(cfg.local.gating.low_threshold),
             gating_high=float(cfg.local.gating.high_threshold),
@@ -424,6 +425,8 @@ def fit_dataset_model(
         val_pairs_n=int(val_pairs_n),
         val_local_pairs_n=int(val_local_pairs_n),
         val_graph_diag=val_graph_diag,
+        calib_rerank_metadata=dict(calib_result.rerank_metadata),
+        val_rerank_metadata=val_rerank_metadata,
         refit_on_full_val=bool(refit_on_full_val),
     )
 

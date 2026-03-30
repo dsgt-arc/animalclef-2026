@@ -24,6 +24,12 @@ Salamander images can include substantial background noise and variable subject 
 - aspect-ratio distortion from direct square resize,
 - crop-before-pad versus full-frame pad behavior.
 
+This rerun now keeps the same local stack as `005-salamander-spot-baseline-comparison` raw-local-control so preprocessing is the only intended variable:
+
+- `wt_aliked_lg`
+- `kornia_keynet_adalam`
+- equal-average fusion with rank-normalized uncalibrated local channels
+
 ## Method
 
 ### Sweep Settings (Rerun)
@@ -40,9 +46,9 @@ All runs are Salamander-only and keep all other settings matched.
 | Component | Details |
 |-----------|---------|
 | Data | `SalamanderID2025`; nested tuning enabled |
-| Compute | 1x GPU, SLURM array `0-3`, ~4 hours each |
-| Dependencies | `animalclef_pipeline`, MegaDescriptor, Transformers SAM3 |
-| Code | `src/animalclef_pipeline/preprocess/segment.py`, `src/animalclef_pipeline/embed/pipeline.py` |
+| Compute | 1x GPU, SLURM array `0-3`, up to ~12 hours each with local matching enabled |
+| Dependencies | `animalclef_pipeline`, MegaDescriptor, Transformers SAM3, wildlife-tools, Kornia |
+| Code | `src/animalclef_pipeline/preprocess/segment.py`, `src/animalclef_pipeline/embed/pipeline.py`, `src/animalclef_pipeline/match/wildlife_backend.py`, `src/animalclef_pipeline/match/kornia_backend.py` |
 
 ### Evaluation
 
@@ -61,4 +67,4 @@ Secondary:
 
 ## Limitations
 
-- This is a global-only ablation; segmentation impact may differ with local matching enabled.
+- This rerun keeps local matching fixed so the remaining intended changes are Salamander preprocessing and segmentation geometry.

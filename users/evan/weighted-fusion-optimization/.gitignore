@@ -28,3 +28,6 @@ experiments/**/slurm-*.err
 *.safetensors
 *.onnx
 *.zip
+
+# local checkpoints
+tools/checkpoints/*.tar

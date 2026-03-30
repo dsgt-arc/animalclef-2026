@@ -9,6 +9,7 @@ This mirrors the tuned validation path and emits:
 """
 
 import time
+from dataclasses import asdict
 
 import numpy as np
 import pandas as pd
@@ -18,7 +19,10 @@ from .config import PipelineConfig
 from .eval import graph_edge_diagnostics
 from .graph import graph_stats
 from .logging import log as _log
-from .preprocess import resolve_segmentation_backend_for_mode
+from .preprocess import (
+    describe_orientation_canonicalization,
+    resolve_segmentation_backend_for_mode,
+)
 from .preprocess.segment import (
     DEFAULT_SAM3_MODEL_ID,
     SAM3_CLEANUP_BLUR_SIGMA,
@@ -26,8 +30,8 @@ from .preprocess.segment import (
     SAM3_CLEANUP_OPEN_KERNEL,
     SAM3_INSTANCE_THRESHOLD,
     SAM3_MASK_THRESHOLD,
-    SAM3_NEGATIVE_PROMPTS,
-    SAM3_POSITIVE_PROMPTS,
+    resolve_sam3_prompt_profile_name,
+    resolve_sam3_prompts,
 )
 from .stages import (
     apply_local_calibrators,
@@ -41,6 +45,13 @@ from .submission import build_prediction_frame
 from .utils import write_json
 from .dataset_fit import DatasetFitState
 from .dataset_split import DatasetSplitState
+
+
+def _rerank_payload(cfg, stage_metadata: dict[str, object]) -> dict[str, object]:
+    return {
+        "configured": asdict(cfg.retrieval.rerank),
+        "stage": dict(stage_metadata),
+    }
 
 
 def predict_dataset_output(
@@ -64,6 +75,12 @@ def predict_dataset_output(
         split_state.preprocess_mode,
     )
     sam3_active = resolved_seg_backend == "sam3"
+    sam3_positive_prompts: list[str] = []
+    sam3_negative_prompts: list[str] = []
+    sam3_profile_name: str | None = None
+    if sam3_active:
+        sam3_positive_prompts, sam3_negative_prompts = resolve_sam3_prompts(ds_name)
+        sam3_profile_name = resolve_sam3_prompt_profile_name(ds_name)
 
     _log(f"[{ds_name}] Test stage started")
     t_stage = time.perf_counter()
@@ -78,6 +95,7 @@ def predict_dataset_output(
         pipes=global_pipes,
         view_modes=split_state.global_view_modes,
         pool_method=split_state.global_view_pool,
+        row_transform=split_state.global_row_transform,
     )
     _log(f"[{ds_name}] Test global similarity done in {time.perf_counter() - t0:.1f}s")
     test_global = apply_calibrator(test_global_raw, fit_state.global_calibrator)
@@ -89,6 +107,7 @@ def predict_dataset_output(
         k=cfg.retrieval.k,
         b=cfg.retrieval.b,
         mutual_knn=cfg.retrieval.mutual_knn,
+        rerank_cfg=cfg.retrieval.rerank,
         with_connectivity=True,
     )
     test_pairs_n = int(len(test_shortlist.pairs))
@@ -114,12 +133,14 @@ def predict_dataset_output(
     test_local_raw = run_local_matching(
         ds_name=ds_name,
         stage="test",
+        score_mode=cfg.local.match_score_mode,
         wt_channels=wt_channels,
         kornia_channels=kornia_channels,
         meta_df=test_df,
         root=dataset_root,
         pairs=test_shortlist.local_pairs,
         pre_transform=split_state.pre_transform,
+        row_transform=split_state.local_row_transform,
         gating_enabled=bool(cfg.local.gating.enabled),
         gating_low=float(cfg.local.gating.low_threshold),
         gating_high=float(cfg.local.gating.high_threshold),
@@ -166,6 +187,11 @@ def predict_dataset_output(
             "k": int(cfg.retrieval.k),
             "b_local": int(b_effective),
             "mutual_knn": bool(cfg.retrieval.mutual_knn),
+            "rerank": {
+                "calibration": _rerank_payload(cfg, fit_state.calib_rerank_metadata),
+                "validation": _rerank_payload(cfg, fit_state.val_rerank_metadata),
+                "test": _rerank_payload(cfg, test_shortlist.rerank_metadata),
+            },
         },
         "local": {
             "skip_matching": bool(cfg.local.skip_matching),
@@ -200,23 +226,27 @@ def predict_dataset_output(
             "seg_conf": float(cfg.preprocessing.seg_conf),
             "seg_iou": float(cfg.preprocessing.seg_iou),
             "seg_min_mask_area_ratio": float(cfg.preprocessing.seg_min_mask_area_ratio),
+            "orientation_canonicalization": describe_orientation_canonicalization(
+                cfg.preprocessing,
+                ds_name,
+            ),
             "sam3_model_id": (
                 DEFAULT_SAM3_MODEL_ID
                 if sam3_active
                 else None
             ),
             "sam3_positive_prompts": (
-                [str(p) for p in SAM3_POSITIVE_PROMPTS]
+                list(sam3_positive_prompts)
                 if sam3_active
                 else []
             ),
             "sam3_negative_prompts": (
-                [str(p) for p in SAM3_NEGATIVE_PROMPTS]
+                list(sam3_negative_prompts)
                 if sam3_active
                 else []
             ),
             "sam3_profile": (
-                "salamander-seg/01-masks"
+                sam3_profile_name
                 if sam3_active
                 else None
             ),
@@ -277,6 +307,7 @@ def predict_dataset_output(
         },
         "fusion_method": str(cfg.fusion.method),
         "fusion_method_resolved": fit_state.fusion_model.method,
+        "fusion_optimizer": fit_state.fusion_model.optimizer,
         "deployment": {
             "refit_on_full_val": bool(fit_state.refit_on_full_val),
         },

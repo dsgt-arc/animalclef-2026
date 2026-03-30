@@ -6,11 +6,12 @@ from typing import Any
 
 import numpy as np
 
+from ..config import resolve_fusion_method_optimizer
 from ..fusion import (
     combine_global_local,
     fit_logistic_edge_model,
     fit_xgboost_edge_model,
-    optimize_weights_powell,
+    optimize_linear_fusion,
     predict_logistic_matrix,
     predict_xgboost_matrix,
 )
@@ -21,10 +22,12 @@ from ..logging import log as _log
 class FittedFusionModel:
     method: str
     alpha: float
+    optimizer: str | None = None
     local_score_normalization: str = "none"
     weights: dict[str, float] = field(default_factory=dict)
     edge_model: Any | None = None
-    ari_agglo_tuned: float = 0.0
+    objective_score: float = 0.0
+    objective_params: dict[str, object] = field(default_factory=dict)
 
 
 def resolve_logistic_class_weight(value: str | None) -> str | dict[int, float] | None:
@@ -67,11 +70,15 @@ def fit_fusion_model(
     labels_int: np.ndarray,
     connectivity,
 ) -> tuple[FittedFusionModel, np.ndarray]:
-    method = str(cfg.fusion.method).strip().lower()
+    method, optimizer = resolve_fusion_method_optimizer(
+        cfg.fusion.method,
+        cfg.fusion.optimizer,
+    )
     local_score_normalization = resolve_local_score_normalization(cfg, ds_name=ds_name)
     model = FittedFusionModel(
         method=method,
         alpha=float(cfg.fusion.alpha_initial),
+        optimizer=optimizer,
         local_score_normalization=local_score_normalization,
     )
 
@@ -79,29 +86,19 @@ def fit_fusion_model(
         _log("No local channels produced validation scores; using global-only clustering.")
         return model, global_sim
 
-    if method == "powell_linear":
-        if backend != "agglo":
-            _log(
-                f"[{ds_name}] clustering.method={backend}; "
-                "using equal-average fusion because powell_linear currently optimizes an agglomerative objective."
-            )
-            fused = combine_global_local(
-                global_sim,
-                local_sims,
-                weights={},
-                alpha=model.alpha,
-                local_score_normalization=model.local_score_normalization,
-            )
-            return model, fused
-
-        _log(f"[{ds_name}] Optimizing fusion weights over {len(local_sims)} local channels")
+    if method == "linear":
+        _log(
+            f"[{ds_name}] Optimizing linear fusion weights over {len(local_sims)} local channels "
+            f"for clustering.method={backend} with optimizer={optimizer}"
+        )
         t0 = time.perf_counter()
         objective_connectivity = connectivity if cfg.fusion.use_connectivity_in_objective else None
-        model.weights, model.alpha, model.ari_agglo_tuned, _ = optimize_weights_powell(
+        result = optimize_linear_fusion(
             global_sim01=global_sim,
             channel_matrices=local_sims,
             labels_int=labels_int,
-            threshold_grid=cfg.clustering.agglo_threshold_grid,
+            clustering_cfg=cfg.clustering,
+            optimizer=optimizer or "powell",
             alpha_initial=cfg.fusion.alpha_initial,
             optimize_alpha=cfg.fusion.optimize_alpha,
             alpha_min=cfg.fusion.alpha_min,
@@ -109,21 +106,34 @@ def fit_fusion_model(
             weight_floor=cfg.fusion.weight_floor,
             entropy_reg=cfg.fusion.entropy_reg,
             num_restarts=cfg.fusion.num_restarts,
+            random_search_samples=cfg.fusion.random_search_samples,
+            de_maxiter=cfg.fusion.de_maxiter,
+            de_popsize=cfg.fusion.de_popsize,
+            de_polish=cfg.fusion.de_polish,
             seed=cfg.experiment.seed,
             connectivity=objective_connectivity,
             local_score_normalization=model.local_score_normalization,
         )
+        model.weights = result.weights
+        model.alpha = result.alpha
+        model.objective_score = result.objective_score
+        model.objective_params = result.objective_params
         _log(f"[{ds_name}] Fusion weight optimization done in {time.perf_counter() - t0:.1f}s")
         fused = combine_global_local(
             global_sim,
             local_sims,
-            weights=model.weights,
+            weights=result.weights,
             alpha=model.alpha,
             local_score_normalization=model.local_score_normalization,
         )
         return model, fused
 
     if method in {"equal_average", "wildfusion_average"}:
+        if method == "wildfusion_average":
+            _log(
+                f"[{ds_name}] fusion.method='wildfusion_average' currently resolves to the same "
+                "equal-average path as 'equal_average' in this pipeline."
+            )
         _log(
             f"[{ds_name}] Using equal-average fusion (alpha={model.alpha:.3f}) over {len(local_sims)} "
             f"local channels with local_score_normalization={model.local_score_normalization!r}"
@@ -217,7 +227,7 @@ def fit_fusion_model(
 
     raise ValueError(
         f"Unsupported fusion.method='{cfg.fusion.method}'. "
-        "Use one of: powell_linear, equal_average, logistic, xgboost."
+        "Use one of: linear, powell_linear, equal_average, logistic, xgboost."
     )
 
 

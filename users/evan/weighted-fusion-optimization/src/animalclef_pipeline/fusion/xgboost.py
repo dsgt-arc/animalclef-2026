@@ -101,7 +101,11 @@ def predict_xgboost_matrix(
     )
     p = edge_model.predict_proba(x)
 
-    out = np.full((n, n), fill_value, dtype=np.float32)
+    # Learned edge models are often evaluated only on shortlisted pairs.
+    # Preserve the global similarity outside that subset so unscored pairs
+    # do not collapse to artificial zero-similarity edges.
+    out = np.asarray(global_sim01, dtype=np.float32).copy()
+    out[~np.isfinite(out)] = float(fill_value)
     for idx, (i, j) in enumerate(pairs):
         out[i, j] = float(p[idx])
         out[j, i] = float(p[idx])
