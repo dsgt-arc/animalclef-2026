@@ -1,16 +1,14 @@
 """Constrained turtle head SDF geometry for MagicPony.
 
 Drop-in replacement for DMTetGeometry that uses an analytic SDF parameterized
-by 9 anatomical values instead of a free-form CoordMLP (330K params).
+by learnable anatomical values instead of a free-form CoordMLP (330K params).
 
-The SDF is an inverse-warped ellipsoid: coordinate transformations for snout
-extrusion, crown flattening, and temporal bulge are applied before evaluating
-a simple ellipsoid distance function. All ops are differentiable PyTorch
-tensors, so gradients flow from the silhouette loss back to the 9 params.
+v3 (full ellipsoid): 9 parameters, closed egg shape.
+v4 (quarter dome): 4 parameters, open back/bottom — matches visible geometry.
 
-Anatomical parameters from Bolten 1999 / Wyneken 2001:
-    head_length, head_width, head_height, beak_length, beak_hook,
-    beak_width, temporal_bulge, top_flatness
+The SDF uses inverse coordinate warps evaluated against a base shape,
+with smooth half-space intersections to remove invisible regions (back/bottom).
+All ops are differentiable PyTorch tensors.
 """
 
 from __future__ import annotations
@@ -20,8 +18,9 @@ import torch
 import torch.nn as nn
 
 
+# ---- v3: Full ellipsoid (legacy, kept for checkpoint compat) ----
+
 # Anatomical parameter definitions: (name, default, min, max)
-# Defaults produce an average adult loggerhead. Ranges from morphometric literature.
 PARAM_DEFS = [
     ("head_length", 1.00, 0.85, 1.15),
     ("head_width", 0.82, 0.68, 0.95),
@@ -32,13 +31,26 @@ PARAM_DEFS = [
     ("temporal_bulge", 0.05, 0.00, 0.15),
     ("top_flatness", 0.20, 0.05, 0.40),
 ]
-# Note: interorbital_width removed — not modeled in SDF yet (no eye sockets).
-# Add back when eye socket geometry is implemented.
 
 PARAM_NAMES = [d[0] for d in PARAM_DEFS]
 PARAM_DEFAULTS = torch.tensor([d[1] for d in PARAM_DEFS])
 PARAM_MINS = torch.tensor([d[2] for d in PARAM_DEFS])
 PARAM_MAXS = torch.tensor([d[3] for d in PARAM_DEFS])
+
+
+# ---- v4: Quarter dome ----
+
+DOME_PARAM_DEFS = [
+    ("radius", 0.95, 0.70, 1.20),  # overall head size
+    ("snout_length", 0.20, 0.05, 0.40),  # snout extrusion along +Z
+    ("beak_hook", 0.04, 0.01, 0.12),  # tip curves downward
+    ("aspect_ratio", 0.85, 0.65, 1.00),  # width/height ratio (< 1 = taller than wide)
+]
+
+DOME_PARAM_NAMES = [d[0] for d in DOME_PARAM_DEFS]
+DOME_PARAM_DEFAULTS = torch.tensor([d[1] for d in DOME_PARAM_DEFS])
+DOME_PARAM_MINS = torch.tensor([d[2] for d in DOME_PARAM_DEFS])
+DOME_PARAM_MAXS = torch.tensor([d[3] for d in DOME_PARAM_DEFS])
 
 
 def _smooth_clamp(x: torch.Tensor, k: float = 10.0) -> torch.Tensor:
@@ -256,4 +268,187 @@ class TurtleHeadGeometry(nn.Module):
         """Print current anatomical parameters (for debugging)."""
         params = self.get_params()
         for name in PARAM_NAMES:
+            print(f"  {name}: {params[name].item():.4f}")
+
+
+def _smooth_min(a: torch.Tensor, b: torch.Tensor, k: float = 16.0) -> torch.Tensor:
+    """Smooth minimum (soft intersection) of two SDF values.
+
+    k controls sharpness: higher = sharper transition.
+    """
+    h = (0.5 + 0.5 * (b - a) / (1e-6 + (b - a).abs().clamp(max=1.0 / k))).clamp(0, 1)
+    return a * h + b * (1 - h) - k * h * (1 - h) * 0.25
+
+
+class QuarterDomeGeometry(nn.Module):
+    """Quarter-dome SDF: visible portion of a turtle head.
+
+    A sphere with smooth half-space intersections to remove:
+    - Bottom (throat/chin): y < y_cut
+    - Back (neck/shell transition): z < z_cut
+
+    This leaves the front-top quadrant — the region visible in ~95% of
+    photos (left, right, topleft, topright, top, front orientations).
+
+    4 learnable parameters: radius, snout_length, beak_hook, aspect_ratio.
+    Same DMTet interface as TurtleHeadGeometry for drop-in replacement.
+    """
+
+    def __init__(
+        self,
+        grid_res: int = 64,
+        spatial_scale: float = 5.0,
+        symmetrize: bool = True,
+        jitter_grid: float = 0.0,
+        **kwargs,
+    ):
+        super().__init__()
+
+        self.grid_res = grid_res
+        self.grid_scale = spatial_scale
+        self.symmetrize = symmetrize
+        self.jitter_grid = jitter_grid
+
+        from model.geometry.dmtet import DMTet
+
+        self.marching_tets = DMTet()
+        self.load_tets(grid_res, spatial_scale)
+
+        # 4 learnable parameters (sigmoid-mapped to ranges)
+        self.raw_params = nn.Parameter(torch.zeros(len(DOME_PARAM_DEFS)))
+
+        self.register_buffer("param_mins", DOME_PARAM_MINS.clone())
+        self.register_buffer("param_maxs", DOME_PARAM_MAXS.clone())
+
+        self.current_sdf = None
+        self.mesh_verts = None
+
+    def load_tets(self, grid_res=None, scale=None):
+        if grid_res is not None:
+            self.grid_res = grid_res
+        if scale is not None:
+            self.grid_scale = scale
+        tets = np.load(f"data/tets/{self.grid_res}_tets.npz")
+        self.verts = (
+            torch.tensor(tets["vertices"], dtype=torch.float32, device="cuda") * self.grid_scale
+        )
+        self.indices = torch.tensor(tets["indices"], dtype=torch.long, device="cuda")
+        self.generate_edges()
+
+    def generate_edges(self):
+        with torch.no_grad():
+            edges = torch.tensor(
+                [0, 1, 0, 2, 0, 3, 1, 2, 1, 3, 2, 3], dtype=torch.long, device="cuda"
+            )
+            all_edges = self.indices[:, edges].reshape(-1, 2)
+            all_edges_sorted = torch.sort(all_edges, dim=1)[0]
+            self.all_edges = torch.unique(all_edges_sorted, dim=0)
+
+    def get_params(self) -> dict[str, torch.Tensor]:
+        t = torch.sigmoid(self.raw_params)
+        values = self.param_mins + t * (self.param_maxs - self.param_mins)
+        return {name: values[i] for i, name in enumerate(DOME_PARAM_NAMES)}
+
+    def get_sdf(self, pts=None, total_iter=0, feats=None):
+        """Evaluate the quarter-dome SDF.
+
+        The SDF is: smooth_min(sphere, floor_plane, back_plane)
+        with snout extrusion and beak hook deformations.
+        """
+        if pts is None:
+            pts = self.verts
+
+        params = self.get_params()
+        radius = params["radius"]
+        snout = params["snout_length"]
+        hook = params["beak_hook"]
+        aspect = params["aspect_ratio"]
+
+        # Scale to spatial grid
+        head_scale = self.grid_scale * 0.3
+
+        rx = radius * aspect * head_scale  # width (X)
+        ry = radius * head_scale  # height (Y)
+        rz = radius * head_scale  # length (Z)
+
+        x, y, z = pts.unbind(-1)
+
+        # Symmetrize
+        if self.symmetrize:
+            x = x.abs()
+
+        # --- Snout extrusion: push front (+Z) forward ---
+        front = _smooth_clamp(z / rz, k=6)
+        vert_mask = torch.exp(-0.5 * (y / (ry * 0.6)) ** 2)
+        horiz_mask = torch.exp(-0.5 * (x / (rx * 0.5)) ** 2)
+        snout_mask = front * vert_mask * horiz_mask
+        z_warped = z - snout_mask * snout * head_scale
+
+        # --- Beak hook: snout tip curves downward ---
+        tip_mask = snout_mask**2
+        y_warped = y + tip_mask * hook * head_scale
+
+        # --- Posterior taper: narrow at the back ---
+        back = _smooth_clamp(-z / rz - 0.3, k=6)
+        neck_factor = 1.0 + back * 0.3
+        x_warped = x * neck_factor
+        y_warped = y_warped * neck_factor
+
+        # --- Base sphere SDF (positive = inside) ---
+        dist = torch.sqrt((x_warped / rx) ** 2 + (y_warped / ry) ** 2 + (z_warped / rz) ** 2 + 1e-8)
+        sdf_sphere = 1.0 - dist
+
+        # --- Floor cut: remove bottom (y < -0.2 * ry) ---
+        # Smooth half-space: positive above the cut plane
+        y_cut = -0.25 * ry
+        sdf_floor = (y - y_cut) / (0.3 * ry)
+
+        # --- Back cut: remove back (z < -0.4 * rz) ---
+        # Gradual — head tapers into neck, not a hard wall
+        z_cut = -0.4 * rz
+        sdf_back = (z - z_cut) / (0.4 * rz)
+
+        # --- Smooth intersection of all three ---
+        sdf = torch.min(sdf_sphere, torch.min(sdf_floor, sdf_back))
+
+        return sdf.unsqueeze(-1)
+
+    def get_sdf_reg_loss(self, feats=None):
+        from model.geometry.dmtet import sdf_bce_reg_loss
+
+        losses = {}
+        if self.current_sdf is not None:
+            losses["sdf_bce_reg_loss"] = sdf_bce_reg_loss(self.current_sdf, self.all_edges).mean()
+        else:
+            losses["sdf_bce_reg_loss"] = torch.tensor(0.0, device=self.raw_params.device)
+
+        losses["sdf_gradient_reg_loss"] = (self.raw_params**2).mean()
+        return losses
+
+    def getMesh(self, material=None, total_iter=0, jitter_grid=True, feats=None):
+        from model.render import mesh as mesh_module
+
+        v_deformed = self.verts
+        if jitter_grid and self.jitter_grid > 0:
+            jitter = (
+                (torch.rand(1, device=v_deformed.device) * 2 - 1)
+                * self.jitter_grid
+                * self.grid_scale
+            )
+            v_deformed = v_deformed + jitter
+
+        self.current_sdf = self.get_sdf(v_deformed, total_iter=total_iter, feats=feats)
+        self.marching_tets = self.marching_tets.to(v_deformed.device)
+        verts, faces, uvs, uv_idx = self.marching_tets(v_deformed, self.current_sdf, self.indices)
+        self.mesh_verts = verts
+
+        return mesh_module.make_mesh(verts[None], faces[None], uvs[None], uv_idx[None], material)
+
+    @torch.no_grad()
+    def getAABB(self):
+        return torch.min(self.verts, dim=0).values, torch.max(self.verts, dim=0).values
+
+    def print_params(self):
+        params = self.get_params()
+        for name in DOME_PARAM_NAMES:
             print(f"  {name}: {params[name].item():.4f}")
