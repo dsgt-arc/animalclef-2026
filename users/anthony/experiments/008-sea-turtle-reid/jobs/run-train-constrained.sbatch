@@ -10,7 +10,7 @@
 #SBATCH --gres=gpu:rtx_6000:1
 #SBATCH -p gpu-rtx6000
 #SBATCH -q inferno
-#SBATCH --account=paceship-dsgt_clef2026
+#SBATCH --account=paceship-clef2026_animalclef
 
 # Constrained turtle SDF training using persistent venv.
 # Uses analytic 9-param SDF instead of free-form CoordMLP.

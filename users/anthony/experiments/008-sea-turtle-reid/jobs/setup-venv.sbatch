@@ -10,7 +10,7 @@
 #SBATCH --gres=gpu:rtx_6000:1
 #SBATCH -p gpu-rtx6000
 #SBATCH -q inferno
-#SBATCH --account=paceship-dsgt_clef2026
+#SBATCH --account=paceship-clef2026_animalclef
 
 # Build a PERSISTENT venv on scratch with nvdiffrast + pytorch3d pre-compiled.
 # Run once. All other jobs reuse this venv.
