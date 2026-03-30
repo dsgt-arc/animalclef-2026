@@ -1,152 +1,173 @@
-"""Render the canonical (prior) shape from a MagicPony checkpoint.
+#!/usr/bin/env python3
+"""Render the canonical mesh from the trained constrained turtle SDF."""
 
-Extracts the base shape network's learned mesh and renders it from
-multiple viewpoints. This is the "average turtle head" the model has learned.
-
-Usage (needs GPU for nvdiffrast):
-    python scripts/render_canonical_mesh.py --checkpoint artifacts/models/magicpony-smoke/checkpoint1000.pth
-"""
-
-from __future__ import annotations
-
-import argparse
 import sys
-from pathlib import Path
+import os
 
-import numpy as np
-import torch
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../.."))
+VENDOR_DIR = os.path.join(REPO_ROOT, "vendor/3DAnimals")
+sys.path.insert(0, VENDOR_DIR)
+
+import torch  # noqa: E402
+import numpy as np  # noqa: E402
+import matplotlib.pyplot as plt  # noqa: E402
+from mpl_toolkits.mplot3d.art3d import Poly3DCollection  # noqa: E402
+
+EXP_DIR = os.path.join(REPO_ROOT, "users/anthony/experiments/008-sea-turtle-reid")
+CKPT_PATH = os.path.join(EXP_DIR, "artifacts/models/turtle-constrained/checkpoint50000.pth")
+OUT_DIR = os.path.join(EXP_DIR, "artifacts/exploration")
+
+
+def extract_mesh():
+    """Extract canonical mesh on CPU using marching cubes (no GPU needed)."""
+    os.chdir(VENDOR_DIR)
+    sys.path.insert(0, os.path.join(EXP_DIR, "src"))
+    from turtle_reid.geometry import PARAM_NAMES
+
+    # Load checkpoint and extract raw_params
+    ckpt = torch.load(CKPT_PATH, map_location="cpu", weights_only=False)
+    state = ckpt["netBase"] if "netBase" in ckpt else ckpt.get("model", ckpt)
+
+    raw_params = None
+    for key in state:
+        if "netShape.raw_params" in key:
+            raw_params = state[key].cpu()
+            print(f"Loaded raw_params from key: {key}")
+            break
+
+    if raw_params is None:
+        print("WARNING: raw_params not found, using defaults")
+        raw_params = torch.zeros(len(PARAM_NAMES))
+
+    # Print learned parameters
+    from turtle_reid.geometry import PARAM_MINS, PARAM_MAXS
+
+    t = torch.sigmoid(raw_params)
+    values = PARAM_MINS + t * (PARAM_MAXS - PARAM_MINS)
+    print("\nLearned anatomical parameters:")
+    for i, name in enumerate(PARAM_NAMES):
+        print(f"  {name}: {values[i].item():.4f}")
+
+    # Evaluate SDF on a regular grid and extract isosurface
+    from skimage.measure import marching_cubes
+
+    grid_res = 128
+    scale = 5.0
+    lin = torch.linspace(-scale / 2, scale / 2, grid_res)
+    gz, gy, gx = torch.meshgrid(lin, lin, lin, indexing="ij")
+    pts = torch.stack([gx, gy, gz], dim=-1).reshape(-1, 3)
+
+    # Evaluate SDF (positive = inside)
+    # Inline the SDF computation to avoid CUDA dependency from DMTet import
+    from turtle_reid.geometry import _smooth_clamp
+
+    hl, hw, hh = values[0], values[1], values[2]
+    bl, bh_val, bw = values[3], values[4], values[5]
+    tb, tf = values[6], values[7]
+
+    head_scale = scale * 0.3
+    rx = hw / 2 * head_scale
+    ry = hh / 2 * head_scale
+    rz = hl / 2 * head_scale
+
+    x, y, z = pts.unbind(-1)
+    x = x.abs()  # symmetrize
+
+    dorsal = _smooth_clamp(y / ry, k=8)
+    y_warped = y * (1.0 + tf * dorsal * 0.5)
+
+    front = _smooth_clamp(z / rz, k=6)
+    vert_mask = torch.exp(-0.5 * (y / (ry * 0.7)) ** 2)
+    horiz_mask = torch.exp(-0.5 * (x / (bw / 2 * head_scale)) ** 2)
+    snout_mask = front * vert_mask * horiz_mask
+    z_warped = z - snout_mask * bl * head_scale
+
+    tip_mask = snout_mask**2
+    y_warped = y_warped + tip_mask * bh_val * head_scale
+
+    posterior = _smooth_clamp(-z / rz * 0.5 + 0.3, k=6)
+    lateral = _smooth_clamp(x / rx - 0.3, k=6)
+    mid_height = torch.exp(-0.5 * ((y - 0.05 * ry) / (ry * 0.5)) ** 2)
+    bulge_mask = posterior * lateral * mid_height
+    x_warped = x / (1.0 + tb * bulge_mask * 2.0)
+
+    back = _smooth_clamp(-z / rz - 0.3, k=6)
+    neck_factor = 1.0 + back * 0.3
+    x_warped = x_warped * neck_factor
+    y_warped = y_warped * neck_factor
+
+    dist = torch.sqrt((x_warped / rx) ** 2 + (y_warped / ry) ** 2 + (z_warped / rz) ** 2 + 1e-8)
+    sdf = (1.0 - dist).numpy().reshape(grid_res, grid_res, grid_res)
+
+    # Marching cubes at isosurface=0
+    verts, faces, normals, _ = marching_cubes(sdf, level=0.0)
+    # Scale back to world coordinates
+    verts = verts / grid_res * scale - scale / 2
+    print(f"\nMesh: {verts.shape[0]} vertices, {faces.shape[0]} faces")
+    return verts, faces
+
+
+def render_views(verts, faces, out_path):
+    views = [
+        ("Front", 0, 0),
+        ("Left", 0, -90),
+        ("Right", 0, 90),
+        ("Top", 90, 0),
+        ("3/4 Left", 20, -45),
+        ("3/4 Right", 20, 45),
+    ]
+
+    fig = plt.figure(figsize=(18, 11))
+    fig.suptitle("Constrained Turtle SDF — Learned Canonical Shape (50K iters)", fontsize=16)
+
+    for i, (name, elev, azim) in enumerate(views):
+        ax = fig.add_subplot(2, 3, i + 1, projection="3d")
+
+        tri_verts = verts[faces]
+        mesh_coll = Poly3DCollection(
+            tri_verts, alpha=0.7, edgecolor=(0.2, 0.2, 0.2, 0.1), linewidth=0.1
+        )
+
+        v0, v1, v2 = tri_verts[:, 0], tri_verts[:, 1], tri_verts[:, 2]
+        normals = np.cross(v1 - v0, v2 - v0)
+        norms = np.linalg.norm(normals, axis=1, keepdims=True)
+        norms = np.clip(norms, 1e-8, None)
+        normals = normals / norms
+
+        light_dir = np.array([0.3, 0.8, 0.5])
+        light_dir /= np.linalg.norm(light_dir)
+        intensity = np.clip(normals @ light_dir, 0.15, 1.0)
+
+        colors = np.zeros((len(faces), 4))
+        colors[:, 0] = 0.65 * intensity
+        colors[:, 1] = 0.45 * intensity
+        colors[:, 2] = 0.30 * intensity
+        colors[:, 3] = 0.9
+        mesh_coll.set_facecolor(colors)
+        ax.add_collection3d(mesh_coll)
+
+        ax.view_init(elev=elev, azim=azim)
+
+        center = verts.mean(axis=0)
+        extent = np.abs(verts - center).max() * 1.2
+        ax.set_xlim(center[0] - extent, center[0] + extent)
+        ax.set_ylim(center[1] - extent, center[1] + extent)
+        ax.set_zlim(center[2] - extent, center[2] + extent)
+
+        ax.set_title(name, fontsize=13)
+        ax.set_xlabel("X (width)")
+        ax.set_ylabel("Y (height)")
+        ax.set_zlabel("Z (length)")
+        ax.set_aspect("equal")
+
+    plt.tight_layout()
+    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+    print(f"\nSaved to {out_path}")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Render canonical mesh from MagicPony checkpoint")
-    parser.add_argument("--checkpoint", type=Path, required=True, help="Path to .pth checkpoint")
-    parser.add_argument(
-        "--output", type=Path, default=Path("artifacts/exploration"), help="Output dir"
-    )
-    parser.add_argument("--config-name", type=str, default="train_magicpony_seaturtle")
-    args = parser.parse_args()
-
-    # Resolve paths before chdir
-    args.checkpoint = args.checkpoint.resolve()
-    args.output = args.output.resolve()
-    args.output.mkdir(parents=True, exist_ok=True)
-
-    # Setup paths
-    repo_root = Path(__file__).parents[5]
-    fauna_root = repo_root / "vendor" / "3DAnimals"
-    sys.path.insert(0, str(fauna_root))
-
-    import os
-
-    old_cwd = os.getcwd()
-    os.chdir(fauna_root)
-
-    # Load config via Hydra
-    from hydra import compose, initialize_config_dir
-    from hydra.core.global_hydra import GlobalHydra
-
-    GlobalHydra.instance().clear()
-    with initialize_config_dir(config_dir=str(fauna_root / "config"), version_base=None):
-        cfg = compose(config_name=args.config_name)
-
-    # Build model
-    from model import build_model
-
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = build_model(cfg.model)
-    model.to(device)
-
-    # Load checkpoint
-    cp = torch.load(str(args.checkpoint), map_location=device, weights_only=False)
-    model.load_model_state(cp)
-    model.set_eval()
-
-    os.chdir(old_cwd)
-
-    # Extract prior (canonical) shape — pass total_iter so DMTet uses correct resolution
-    total_iter = cp.get("total_iter", 50000)  # default to high iter for fine grid
-    with torch.no_grad():
-        prior_shape, _ = model.netBase(total_iter=total_iter, is_training=False)
-
-    # v_pos is (B, V, 3), t_pos_idx is (1, F, 3) — squeeze batch dim
-    verts = prior_shape.v_pos[0].detach().cpu().numpy()
-    faces = prior_shape.t_pos_idx[0].detach().cpu().numpy()
-
-    print(f"Canonical mesh: {verts.shape[0]} vertices, {faces.shape[0]} faces")
-    print(
-        f"  Bounds: x=[{verts[:, 0].min():.2f}, {verts[:, 0].max():.2f}]"
-        f" y=[{verts[:, 1].min():.2f}, {verts[:, 1].max():.2f}]"
-        f" z=[{verts[:, 2].min():.2f}, {verts[:, 2].max():.2f}]"
-    )
-
-    # Save as OBJ for external viewing
-    obj_path = args.output / f"canonical_mesh_iter{total_iter}.obj"
-    with open(obj_path, "w") as f:
-        for i in range(verts.shape[0]):
-            f.write(f"v {verts[i, 0]:.6f} {verts[i, 1]:.6f} {verts[i, 2]:.6f}\n")
-        for i in range(faces.shape[0]):
-            f.write(f"f {faces[i, 0] + 1} {faces[i, 1] + 1} {faces[i, 2] + 1}\n")
-    print(f"Saved OBJ: {obj_path}")
-
-    # Render from multiple viewpoints using PyTorch3D
-    try:
-        import matplotlib.pyplot as plt
-        from pytorch3d.renderer import (
-            FoVPerspectiveCameras,
-            MeshRasterizer,
-            MeshRenderer,
-            PointLights,
-            RasterizationSettings,
-            SoftPhongShader,
-            TexturesVertex,
-            look_at_view_transform,
-        )
-        from pytorch3d.structures import Meshes
-
-        verts_t = torch.tensor(verts, dtype=torch.float32, device=device).unsqueeze(0)
-        faces_t = torch.tensor(faces.astype(np.int64), device=device).unsqueeze(0)
-
-        # Uniform gray color
-        textures = TexturesVertex(verts_features=torch.ones_like(verts_t) * 0.6)
-        mesh = Meshes(verts=verts_t, faces=faces_t, textures=textures)
-
-        raster_settings = RasterizationSettings(image_size=512, blur_radius=0.0, faces_per_pixel=1)
-        lights = PointLights(device=device, location=[[0.0, 2.0, 5.0]])
-
-        azimuths = [0, 45, 90, 180, 270]
-        titles = ["Front", "3/4 View", "Side", "Back", "Other Side"]
-        renders = []
-
-        for az in azimuths:
-            R, T = look_at_view_transform(dist=8.0, elev=15.0, azim=az)
-            cameras = FoVPerspectiveCameras(device=device, R=R, T=T)
-            renderer = MeshRenderer(
-                rasterizer=MeshRasterizer(cameras=cameras, raster_settings=raster_settings),
-                shader=SoftPhongShader(device=device, cameras=cameras, lights=lights),
-            )
-            image = renderer(mesh)[0, ..., :3].cpu().numpy()
-            renders.append(image)
-
-        fig, axes = plt.subplots(1, len(azimuths), figsize=(4 * len(azimuths), 4))
-        for ax, img, title in zip(axes, renders, titles):
-            ax.imshow(img)
-            ax.set_title(title)
-            ax.axis("off")
-
-        plt.suptitle(f"Canonical Turtle Head Mesh (iter {total_iter})")
-        plt.tight_layout()
-
-        render_path = args.output / f"canonical_mesh_iter{total_iter}.png"
-        plt.savefig(render_path, dpi=150, bbox_inches="tight")
-        print(f"Saved render: {render_path}")
-        plt.close()
-
-    except Exception as e:
-        print(f"PyTorch3D rendering failed: {e}")
-        import traceback
-
-        traceback.print_exc()
-        print("OBJ file saved — view in MeshLab or similar")
+    verts, faces = extract_mesh()
+    render_views(verts, faces, os.path.join(OUT_DIR, "canonical_mesh_constrained_50k.png"))
 
 
 if __name__ == "__main__":
