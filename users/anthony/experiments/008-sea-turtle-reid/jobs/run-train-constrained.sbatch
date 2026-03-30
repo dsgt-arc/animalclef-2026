@@ -24,7 +24,9 @@ VENV="$HOME/scratch/animalclef-2026/.venv-turtle-reid"
 
 mkdir -p "$EXP_DIR/logs"
 
-# Symlink padded data
+# Symlink config + padded data into vendor tree
+ln -sfn "$EXP_DIR/config/train_turtle_constrained.yaml" \
+    "$FAUNA_ROOT/config/train_turtle_constrained.yaml"
 mkdir -p "$FAUNA_ROOT/data/magicpony/seaturtle-padded"
 ln -sfn "$EXP_DIR/artifacts/magicpony-data-padded/train" \
     "$FAUNA_ROOT/data/magicpony/seaturtle-padded/train"

@@ -35,8 +35,12 @@ from model import Trainer  # noqa: E402
 from turtle_reid.model import build_turtle_model  # noqa: E402
 
 
+# Use vendor config dir (has model/magicpony.yaml, dataset/image.yaml, base.yaml).
+# Our config is symlinked into it by the sbatch script.
 @hydra.main(
-    config_path=str(exp_root / "config"), config_name="train_turtle_constrained", version_base=None
+    config_path=str(fauna_root / "config"),
+    config_name="train_turtle_constrained",
+    version_base=None,
 )
 def main(cfg: DictConfig):
     model = build_turtle_model(cfg.model)
