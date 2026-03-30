@@ -10,7 +10,7 @@ tensors, so gradients flow from the silhouette loss back to the 9 params.
 
 Anatomical parameters from Bolten 1999 / Wyneken 2001:
     head_length, head_width, head_height, beak_length, beak_hook,
-    beak_width, interorbital_width, temporal_bulge, top_flatness
+    beak_width, temporal_bulge, top_flatness
 """
 
 from __future__ import annotations
@@ -29,10 +29,11 @@ PARAM_DEFS = [
     ("beak_length", 0.18, 0.08, 0.30),
     ("beak_hook", 0.04, 0.01, 0.12),
     ("beak_width", 0.50, 0.35, 0.65),
-    ("interorbital_width", 0.37, 0.28, 0.48),
     ("temporal_bulge", 0.05, 0.00, 0.15),
     ("top_flatness", 0.20, 0.05, 0.40),
 ]
+# Note: interorbital_width removed — not modeled in SDF yet (no eye sockets).
+# Add back when eye socket geometry is implemented.
 
 PARAM_NAMES = [d[0] for d in PARAM_DEFS]
 PARAM_DEFAULTS = torch.tensor([d[1] for d in PARAM_DEFS])

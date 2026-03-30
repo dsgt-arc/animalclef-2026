@@ -12,7 +12,7 @@ import pytest
 import torch
 
 # Setup vendor path
-repo_root = Path(__file__).parents[4]
+repo_root = Path(__file__).parents[5]
 sys.path.insert(0, str(repo_root / "vendor" / "3DAnimals"))
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
