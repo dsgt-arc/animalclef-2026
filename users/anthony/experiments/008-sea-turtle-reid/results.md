@@ -210,15 +210,101 @@ and ventral cutoffs). Rationale:
 
 **Requires retraining** (~8 hours on RTX 6000).
 
-**Alternative**: skip 3D entirely for turtles — use the working pose
-estimator for 2D alignment (flip left↔right, coarse rotation), then
-compare with DINOv2/MegaDescriptor embeddings. The pose prediction is
-the most valuable output of this experiment.
+---
+
+## Experiment v4: Quarter-Dome SDF
+
+**Jobs**: 6016497 (4-param, cancelled), 6051385 (5-param with flatness)
+
+Replaced full ellipsoid with a sphere + smooth floor/back cuts to remove
+invisible geometry. 5 learnable params: radius, snout_length, beak_hook,
+aspect_ratio, flatness.
+
+### Results
+
+Training converged similarly to v3 — same phase transition at ~7K iters
+(pose hypothesis commitment), recovery by ~30K.
+
+**Losses at 37K** (vs v3 at 50K):
+
+| Metric | v4 dome (37K) | v3 ellipsoid (50K) |
+|--------|--------------|-------------------|
+| mask_loss | 0.073 | 0.053 |
+| logit_loss_target | 0.372 | 0.399 |
+
+Pixel projection gallery (`dome_gallery_checkpoint38000.png`) across 10
+turtles, 5 orientations. Gaussian splatting eliminated UV banding artifacts.
+
+**What worked:**
+- Dome shape is correct (open back/bottom)
+- Poses converged (96-100% SAM overlap at 38K)
+- Side views (54% of data): good alignment, scute patterns visible
+- Gaussian splatting produces smooth UV textures
+
+**What didn't work:**
+- **5-parameter dome too rigid** for real head shape variation
+- Top orientation views (10% of data): poor fit
+- The dome can't capture beak geometry, eye ridges, or scute topology
+- Some images have dome extending past SAM mask (background contamination)
+
+### Conclusion
+
+The constrained shape approach (both ellipsoid and dome) is fundamentally
+limited. The head shape has too much variation for a low-parameter analytic
+SDF to capture. Need a free-form SDF with more capacity.
+
+---
+
+## Experiment v5: Vanilla MagicPony + Orientation Supervision
+
+**Job**: 6086010 (50K iters, submitted 2026-03-31)
+**Checkpoint dir**: `artifacts/models/magicpony-orient/`
+
+Returns to MagicPony's original free-form CoordMLP SDF (~330K params) but
+adds orientation supervision from the competition metadata labels.
+
+### Key changes from v1 smoke test
+
+1. **Padded data** (v3 fix): CONTENT_SIZE=170 in 256×256, black borders
+   give silhouette loss real foreground/background signal. This was the
+   root cause of the v1 blob failure.
+
+2. **Orientation supervision** (new): Encodes orientation labels (left,
+   right, topleft, etc.) as integer IDs in `video_frame_id`. A cosine
+   similarity loss pushes the predicted camera direction toward the
+   target direction for each orientation class.
+
+   The loss weight ramps:
+   - Iter 0-2K: weight=5.0 (strong bootstrap — correct quadrant immediately)
+   - Iter 2K-10K: weight=2.0 (moderate guidance)
+   - Iter 10K+: weight=0.5 (let reconstruction losses dominate for refinement)
+
+3. **Vendor patch**: Added `orient_loss_fn` hook in `AnimalModel.forward`.
+   If set on the model, called with `(campos, orient_ids, total_iter)`.
+   Default `None` = no-op (backward compatible).
+
+### Rationale
+
+- Free-form SDF has ~330K params vs dome's 5 — can capture actual head
+  geometry (beak, eye ridges, scute boundaries)
+- DMTet adaptive mesh concentrates vertices where the surface is complex
+- Orientation labels eliminate the 6K-iter random exploration phase —
+  the model knows the correct camera quadrant from iter 0
+- Padded data provides silhouette signal that was missing in v1
+
+### Expected outcome
+
+If this works, we should see:
+- A recognizable turtle head shape (not blob, not rigid dome)
+- Consistent poses from early training
+- Better UV projection because the mesh captures real geometry
+
+If this still produces a blob, the free-form SDF may be fundamentally
+unsuitable for single-image head crops and we should pivot to 2D methods.
 
 ### Next Steps
 
-- [ ] Implement half-dome SDF (fewer params, open back/bottom)
-- [ ] Retrain with half-dome geometry (~8h)
-- [ ] Evaluate: does half-dome UV projection look correct?
-- [ ] Compare: 3D UV re-ID vs 2D pose-aligned embedding re-ID
-- [ ] Decision: which approach for competition submission?
+- [ ] Check v5 training at ~10K iters (shape forming?)
+- [ ] Compare v5 shape vs v3 ellipsoid vs v4 dome
+- [ ] Pixel projection evaluation if shape is good
+- [ ] Decision: 3D UV re-ID vs 2D pose-aligned embeddings
