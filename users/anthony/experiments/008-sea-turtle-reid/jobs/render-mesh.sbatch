@@ -12,4 +12,4 @@
 cd /storage/project/ps-dsgt_clef2026-0/amiyaguchi3/animalclef-2026
 
 VENV="$HOME/scratch/animalclef-2026/.venv-turtle-reid"
-"${VENV}/bin/python" users/anthony/experiments/008-sea-turtle-reid/scripts/render_canonical_mesh.py
+"${VENV}/bin/python" users/anthony/experiments/008-sea-turtle-reid/scripts/render_dome_mesh.py
