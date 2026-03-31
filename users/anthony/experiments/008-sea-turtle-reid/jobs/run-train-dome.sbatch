@@ -40,5 +40,5 @@ fi
 # Run training (script handles sys.path and cwd)
 "$VENV/bin/python" "$EXP_DIR/scripts/train_dome.py" \
     dataset.train_data_dir=data/magicpony/seaturtle-padded/train \
-    checkpoint_dir="$EXP_DIR/artifacts/models/turtle-dome" \
+    checkpoint_dir="$EXP_DIR/artifacts/models/turtle-dome-v2" \
     "$@"

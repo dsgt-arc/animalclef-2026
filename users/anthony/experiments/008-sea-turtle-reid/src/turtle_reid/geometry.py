@@ -45,6 +45,7 @@ DOME_PARAM_DEFS = [
     ("snout_length", 0.20, 0.05, 0.40),  # snout extrusion along +Z
     ("beak_hook", 0.04, 0.01, 0.12),  # tip curves downward
     ("aspect_ratio", 0.85, 0.65, 1.00),  # width/height ratio (< 1 = taller than wide)
+    ("flatness", 0.75, 0.50, 1.00),  # height/length ratio (< 1 = flatter dome)
 ]
 
 DOME_PARAM_NAMES = [d[0] for d in DOME_PARAM_DEFS]
@@ -363,12 +364,13 @@ class QuarterDomeGeometry(nn.Module):
         snout = params["snout_length"]
         hook = params["beak_hook"]
         aspect = params["aspect_ratio"]
+        flatness = params["flatness"]
 
         # Scale to spatial grid
         head_scale = self.grid_scale * 0.3
 
         rx = radius * aspect * head_scale  # width (X)
-        ry = radius * head_scale  # height (Y)
+        ry = radius * flatness * head_scale  # height (Y) — flatness < 1 = shorter
         rz = radius * head_scale  # length (Z)
 
         x, y, z = pts.unbind(-1)
