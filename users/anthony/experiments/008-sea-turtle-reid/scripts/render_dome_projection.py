@@ -306,9 +306,9 @@ def main():
 
     for idx, (name, azim, elev) in enumerate(
         [
-            ("3/4 Right", -45, 15),
-            ("Front", 0, 0),
-            ("Top", 0, 60),
+            ("3/4 Front-Left", -135, 15),
+            ("Front", 180, 0),
+            ("Top", 180, 60),
         ]
     ):
         img = render_pixel_textured(make_camera(azim, elev, model))
@@ -325,13 +325,13 @@ def main():
     # ---- Full multiview grid ----
     novel_views = [
         ("Same pose", None),
-        ("Front", (0, 0)),
-        ("Left", (90, 0)),
-        ("Right", (-90, 0)),
-        ("3/4 Left", (45, 15)),
-        ("3/4 Right", (-45, 15)),
-        ("Top", (0, 60)),
-        ("Back", (180, 0)),
+        ("Front", (180, 0)),
+        ("Left", (-90, 0)),
+        ("Right", (90, 0)),
+        ("3/4 Front-Left", (-135, 15)),
+        ("3/4 Front-Right", (135, 15)),
+        ("Top", (180, 60)),
+        ("Back", (0, 0)),
     ]
 
     fig2, axes2 = plt.subplots(2, 4, figsize=(20, 10))
