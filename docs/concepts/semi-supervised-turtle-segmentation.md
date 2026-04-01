@@ -1,78 +1,147 @@
 # Concept: Semi-Supervised Turtle Head Segmentation
 
-**Status**: nascent
+**Status**: developing
 **Created**: 2026-04-01
-**Updated**: 2026-04-01
+**Updated**: 2026-04-01 (v2: SAM fine-tuning as primary approach, noisy label training)
 
 ## Idea
 
-Use rough automatically-generated masks (from local variance + convex hull) as pseudo-labels to train a dedicated segmentation model for sea turtle heads. The rough masks bootstrap training; optional manual correction via Label Studio refines the hardest cases. The trained model then produces clean, consistent masks across all images.
+Fine-tune SAM2's mask decoder on rough heuristic masks (local variance + convex
+hull) using noisy label training. SAM already has excellent edge detection from
+pretraining — it just doesn't know which edges define "turtle head." The rough
+masks tell it the approximate region; SAM's edge priors snap the boundary to the
+real head outline.
 
 Pipeline:
-1. Generate rough masks on all images using local variance + convex hull (no ML, fully automatic)
-2. Optionally review and correct worst masks in Label Studio (active learning: prioritize low-confidence predictions)
-3. Train a lightweight model (YOLO-Seg or small UNet) on the pseudo-labels
-4. Run trained model on full dataset for final clean masks
+1. Generate rough masks on all enhanced grayscale images using local variance +
+   convex hull (fully automatic, no ML)
+2. Binary QA pass: flag each mask as "good enough" or "bad" (no redrawing —
+   just yes/no per image, ~1000 images in 30 minutes)
+3. Fine-tune SAM2 decoder on the "good enough" subset (freeze image encoder,
+   train mask decoder with noisy label loss)
+4. Run fine-tuned SAM on all images (including the "bad" ones) for final masks
+
+The key insight: we don't need pixel-perfect training labels. SAM's pretrained
+edge knowledge does the boundary refinement — the rough masks just need to be
+in the right ballpark to teach SAM "this region is the turtle head."
 
 ## Motivation
 
-The variance + convex hull method produces decent masks (~0.6-0.8 IoU with SAM) but has failure modes:
+The variance + convex hull method produces decent masks but has failure modes:
 - Misses low-texture areas (smooth beak, eye region)
 - Convex hull can over-extend past the actual head boundary
 - Inconsistent quality across orientations (top views are harder)
 
-A trained model can learn the concept of "turtle head shape" from thousands of rough examples and generalize better than a fixed heuristic. Semi-supervised approach means we don't need to manually annotate thousands of masks — just fix the worst ones.
+Raw SAM (without fine-tuning) also has issues on turtle images:
+- Sometimes segments water reflections or algae patches as separate objects
+- Over-segments when given a center-point prompt
+- Doesn't know turtle-specific anatomy (beak, temporal region)
+
+Fine-tuned SAM combines the best of both:
+- Rough masks provide the "what" (this blob is the turtle)
+- SAM's pretrained edges provide the "where exactly" (snap to real boundaries)
+- Noisy label training handles imperfect pseudo-labels gracefully
 
 ## Background
 
-### Label Studio
-- Open source annotation platform, supports image segmentation (polygons, brushes, SAM-assisted)
-- Can import pre-annotations (our rough masks) for review/correction
-- Active learning integration: prioritize images where the model is least confident
-- Self-hosted, runs locally
+### Why SAM fine-tuning over training from scratch
 
-### YOLO-Seg (YOLOv8/v11)
-- Ultralytics YOLO includes instance segmentation
-- Fast training, small models (yolov8n-seg ~3.4M params)
-- Can train on COCO-format annotations exported from Label Studio
-- Inference is fast enough to run on full dataset in minutes
-- Produces both bounding box + segmentation mask
+SAM's image encoder (ViT-H/L) learned universal edge and region features from
+1B+ masks. Fine-tuning only the lightweight mask decoder (~4M params) preserves
+this boundary knowledge while adapting the "what to segment" decision. Training
+a UNet or YOLO-Seg from scratch would need to relearn edge detection from our
+small dataset (~6,000 masks).
 
-### Alternative: Fine-tuned SAM
-- SAM2 can be fine-tuned on domain-specific data
-- Heavier model but potentially better boundary quality
-- Already used in the current pipeline (but on raw images, not enhanced)
+### Noisy label training
 
-### UNet baseline
-- Experiment 006 (lizard scales) already has a UNet + focal loss pipeline
-- Could reuse that architecture for binary turtle segmentation
-- Simple, well-understood, trains fast
+Standard approach for learning from imperfect labels:
+- The model learns the underlying pattern (turtle head shape) while being
+  robust to per-sample label noise (heuristic mask errors)
+- SAM's strong pretrained prior acts as a regularizer — it won't learn to
+  reproduce heuristic artifacts (jagged convex hull edges) because its edge
+  features pull predictions toward real boundaries
+- Loss weighting: can downweight pixels near the mask boundary where the
+  heuristic is least reliable
+
+### SAM2 fine-tuning approaches
+
+| Approach | What's trained | Params | Training time | Boundary quality |
+|----------|---------------|--------|---------------|-----------------|
+| Full decoder | Mask decoder + prompt encoder | ~4M | ~1 hour | Best |
+| LoRA adapter | Low-rank adapters on decoder | ~100K | ~20 min | Good |
+| Prompt tuning | Learned prompt embeddings only | ~10K | ~10 min | Moderate |
+
+Recommendation: Start with full decoder fine-tuning (still fast, best quality).
+Fall back to LoRA if overfitting is an issue.
+
+### Binary QA workflow
+
+Instead of pixel-level correction in Label Studio, use a simple binary review:
+- Display each image with its rough mask overlay
+- Reviewer clicks "good" or "bad" (keyboard shortcut, one keystroke per image)
+- "Good" masks go to training set, "bad" masks are excluded
+- This can be done in a simple Python script with matplotlib, or Label Studio
+  with a binary classification interface
+
+This is much faster than redrawing masks (~2 seconds per image vs ~30 seconds)
+and sufficient for noisy label training — we just need to exclude the worst
+failures, not fix them.
+
+### Label Studio (for optional detailed correction)
+
+- Open source annotation platform, supports image segmentation
+- Can import pre-annotations (rough masks) for review/correction
+- SAM-assisted mode: click to refine boundaries using SAM's own predictions
+- Self-hosted, runs locally or on PACE via port forwarding
 
 ## Open Questions
 
-- How many manual corrections are needed to meaningfully improve mask quality?
-- Is YOLO-Seg or UNet better for this task? (YOLO gives bbox + mask; UNet is mask-only)
-- Should we fine-tune SAM2 instead of training from scratch?
-- What's the right balance between annotation effort and mask quality improvement?
-- Can we use the enhanced grayscale images as input to the segmentation model, or should it work on raw color images?
-- How do we evaluate mask quality without ground truth? (Could use MagicPony convergence as proxy)
+- What fraction of variance+convex hull masks are "good enough" for training?
+  (If >80%, the QA pass is quick)
+- How many training masks does SAM decoder need to learn "turtle head"?
+  (Probably <1000 given the strong pretrained features)
+- Does fine-tuning on enhanced grayscale images generalize to raw color input?
+  (Or should we always enhance first at inference time too?)
+- What noisy label loss works best? (Standard cross-entropy may be fine given
+  SAM's regularizing prior, or use soft labels near mask boundaries)
+- Should we use center-point prompts during fine-tuning (matching inference),
+  or mask prompts (feeding the rough mask as a prompt)?
+- How do we evaluate without ground truth? Options: visual inspection,
+  MagicPony convergence as proxy, or annotate a small test set (~50 images)
 
 ## Testable Hypotheses
 
-1. A YOLO-Seg model trained on variance+convex hull pseudo-labels will achieve higher IoU with SAM than the raw heuristic
-2. Correcting 50 worst-case masks in Label Studio and retraining will improve IoU by >5% on held-out images
-3. The trained segmentation model will generalize better to top-view orientations (where variance method struggles)
-4. Better masks will directly improve MagicPony shape learning (lower mask loss at convergence)
+1. **SAM fine-tuned on rough masks outperforms both raw SAM and the heuristic**:
+   Higher IoU with manually annotated test set (need ~50 ground truth masks).
+
+2. **Binary QA is sufficient** — excluding "bad" masks without correction
+   produces a model that handles those failure cases anyway (SAM's edge prior
+   generalizes past the training distribution).
+
+3. **Fine-tuned SAM produces masks that improve MagicPony training**: Lower
+   mask loss at convergence compared to variance+convex hull masks or raw SAM
+   masks.
+
+4. **The approach is fast end-to-end**: <2 hours total (mask generation +
+   QA review + SAM fine-tuning + inference on full dataset).
 
 ## Connections
 
-- **Based on**: experiment 008 variance+convex hull exploration, grayscale-preprocessing-underwater-reid concept
-- **Related to**: enhanced-turtle-preprocessing-pipeline, sam3-masking-animalclef
-- **Could lead to**: Label Studio annotation workflow, dedicated segmentation experiment, improved MagicPony training
+- **Based on**: experiment 008 variance+convex hull exploration,
+  [grayscale-preprocessing-underwater-reid](grayscale-preprocessing-underwater-reid.md),
+  [enhanced-turtle-preprocessing-pipeline](enhanced-turtle-preprocessing-pipeline.md)
+- **Related to**: [sam3-masking-animalclef](sam3-masking-animalclef.md),
+  [canonical-representations-for-animal-reid](canonical-representations-for-animal-reid.md)
+- **Could lead to**: Improved MagicPony v6 training, reusable turtle
+  segmentation model for the competition pipeline
 
 ## Notes
 
-- Label Studio can be installed via pip: `pip install label-studio`
-- YOLO-Seg: `pip install ultralytics`, train with `yolo segment train data=turtles.yaml model=yolov8n-seg.pt`
-- The rough masks serve double duty: bootstrapping segmentation training AND providing initial MagicPony masks
-- Consider running Label Studio on a PACE interactive node (salloc) with port forwarding for the web UI
+- SAM2: `pip install segment-anything-2` or from Meta's repo
+- Fine-tuning example: Meta provides `train.py` for decoder fine-tuning
+- The rough masks are generated on enhanced grayscale images — fine-tuning
+  should also use enhanced images as input for consistency
+- For QA: a simple matplotlib-based reviewer script (spacebar=good, x=bad,
+  arrow keys to navigate) would be faster than Label Studio for binary review
+- MagicPony needs binary masks at 256x256 — SAM output at any resolution can
+  be resized
