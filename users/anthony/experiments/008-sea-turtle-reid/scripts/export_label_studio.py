@@ -33,35 +33,23 @@ ENHANCED_DIR = Path("~/scratch/animalclef-2026/artifacts/turtle-enhanced-512").e
 def mask_to_rle(mask: np.ndarray) -> list[int]:
     """Convert binary mask to Label Studio brush RLE format.
 
-    Label Studio expects RLE on a flattened array of length H*W*4 (RGBA).
-    The mask channel is the 4th (alpha) channel. We encode runs of the
-    alpha channel: 0 = transparent (background), 255 = opaque (foreground).
+    Label Studio expects RLE on a flattened RGBA array of length H*W*4.
+    For a green brush: FG pixels = (0,255,0,255), BG pixels = (0,0,0,0).
     """
     h, w = mask.shape
-    # Create RGBA flat array: for brush masks, we only care about the alpha channel
-    # But the RLE encodes ALL 4 channels flattened: [R0,G0,B0,A0, R1,G1,B1,A1, ...]
-    # For a green brush: FG pixels = (0,255,0,255), BG pixels = (0,0,0,0)
-    flat = np.zeros(h * w * 4, dtype=np.uint8)
-    mask_flat = mask.flatten() > 127
-    for i in range(h * w):
-        if mask_flat[i]:
-            idx = i * 4
-            flat[idx + 1] = 255  # G
-            flat[idx + 3] = 255  # A
+    fg = (mask.flatten() > 127).astype(np.uint8)
+    # Build RGBA flat: [R0,G0,B0,A0, R1,G1,B1,A1, ...]
+    rgba = np.zeros((h * w, 4), dtype=np.uint8)
+    rgba[fg == 1, 1] = 255  # G
+    rgba[fg == 1, 3] = 255  # A
+    flat = rgba.flatten()
 
-    # RLE encode
-    rle = []
-    prev = flat[0]
-    count = 1
-    for val in flat[1:]:
-        if val == prev:
-            count += 1
-        else:
-            rle.append(count)
-            prev = val
-            count = 1
-    rle.append(count)
-    return rle
+    # RLE encode: runs of identical values
+    changes = np.diff(flat.astype(np.int16))
+    change_idx = np.where(changes != 0)[0]
+    starts = np.concatenate([[0], change_idx + 1])
+    ends = np.concatenate([change_idx + 1, [len(flat)]])
+    return (ends - starts).tolist()
 
 
 def mask_to_b64png(mask: np.ndarray) -> str:
@@ -139,8 +127,8 @@ def main(
         else:
             mask_resized = mask_arr
 
-        # Pre-annotation: base64 PNG mask (small binary mask)
-        mask_b64 = mask_to_b64png(mask_resized)
+        # Pre-annotation: RLE-encoded mask (Label Studio brush format)
+        mask_rle = mask_to_rle(mask_resized)
 
         h, w = mask_resized.shape
         task = {
@@ -160,8 +148,8 @@ def main(
                             "to_name": "image",
                             "type": "brushlabels",
                             "value": {
-                                "format": "png",
-                                "png": mask_b64,
+                                "format": "rle",
+                                "rle": mask_rle,
                                 "brushlabels": ["turtle"],
                             },
                             "original_width": w,
