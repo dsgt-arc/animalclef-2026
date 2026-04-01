@@ -11,6 +11,7 @@
 set -eu
 
 echo "Job ID: $SLURM_JOB_ID | Node: $SLURM_NODELIST | Start: $(date)"
+module load cuda/12.6.1
 nvidia-smi
 
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"

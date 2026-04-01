@@ -22,36 +22,41 @@ app = typer.Typer()
 MAX_INPUT_DIM = 1024
 
 
-def download_weights(weights_dir: Path, scale: int = 2) -> Path:
-    """Download DRCT weights from HuggingFace if not cached."""
+def download_weights(weights_dir: Path, scale: int = 4) -> Path:
+    """Download SR weights from HuggingFace if not cached.
+
+    Available weights (all x4 only — no x2 checkpoints exist on HF):
+      - DRCT-L x4: ndkhanh95/DRCT / DRCT-L_X4.pth
+      - HAT x4: Acly/hat / HAT_SRx4_ImageNet-pretrain.pth (fallback)
+    """
     weights_dir.mkdir(parents=True, exist_ok=True)
 
-    # Try DRCT weights from HuggingFace
-    filename = f"DRCT_SRx{scale}.pth"
-    local_path = weights_dir / filename
-    if local_path.exists():
-        print(f"Using cached weights: {local_path}")
-        return local_path
+    if scale != 4:
+        print(
+            f"Warning: only x4 weights available on HuggingFace, using x4 instead of x{scale}"
+        )
 
-    print(f"Downloading DRCT x{scale} weights from HuggingFace...")
+    # Check for any cached weights first
+    for cached in weights_dir.glob("*.pth"):
+        print(f"Using cached weights: {cached}")
+        return cached
+
+    # Primary: DRCT-L x4
+    print("Downloading DRCT-L x4 weights from HuggingFace...")
     try:
         downloaded = hf_hub_download(
-            repo_id="aaronespasa/drct-super-resolution",
-            filename=filename,
+            repo_id="ndkhanh95/DRCT",
+            filename="DRCT-L_X4.pth",
             local_dir=str(weights_dir),
         )
         print(f"Downloaded to: {downloaded}")
         return Path(downloaded)
     except Exception as e:
-        # Fallback: try HAT weights which are more reliably available
-        print(f"DRCT download failed ({e}), trying HAT weights...")
-        hat_filename = f"HAT_SRx{scale}.pth"
-        hat_path = weights_dir / hat_filename
-        if hat_path.exists():
-            return hat_path
+        # Fallback: HAT x4
+        print(f"DRCT download failed ({e}), trying HAT x4...")
         downloaded = hf_hub_download(
             repo_id="Acly/hat",
-            filename=hat_filename,
+            filename="HAT_SRx4_ImageNet-pretrain.pth",
             local_dir=str(weights_dir),
         )
         return Path(downloaded)
@@ -70,15 +75,24 @@ def load_model(weights_path: Path, device: str = "cuda") -> ImageModelDescriptor
 def sr_image(
     model: ImageModelDescriptor, img: Image.Image, device: str = "cuda"
 ) -> Image.Image:
-    """Apply super-resolution to a single PIL image, with tiling if needed."""
+    """Apply super-resolution to a single PIL image.
+
+    For images larger than MAX_INPUT_DIM, downscale first so the SR model
+    acts as a quality enhancer rather than a pure upscaler. This keeps VRAM
+    and runtime practical for large camera trap images.
+    """
+    w, h = img.size
+
+    # Downscale large images to fit within MAX_INPUT_DIM before SR
+    if max(h, w) > MAX_INPUT_DIM:
+        ratio = MAX_INPUT_DIM / max(h, w)
+        new_w, new_h = int(w * ratio), int(h * ratio)
+        img = img.resize((new_w, new_h), Image.LANCZOS)
+
     tensor = TF.to_tensor(img).unsqueeze(0).to(device)  # (1, C, H, W)
-    _, _, h, w = tensor.shape
 
     with torch.no_grad():
-        if max(h, w) > MAX_INPUT_DIM:
-            output = _tiled_sr(model, tensor, tile_size=512, overlap=32)
-        else:
-            output = model(tensor)
+        output = model(tensor)
 
     output = output.squeeze(0).clamp(0, 1).cpu()
     return TF.to_pil_image(output)
@@ -178,7 +192,7 @@ def main(
     weights_dir: Path = typer.Option(
         "artifacts/weights", help="Directory for model weights"
     ),
-    scale: int = typer.Option(2, help="SR scale factor (2 or 4)"),
+    scale: int = typer.Option(4, help="SR scale factor (only x4 weights available)"),
     threshold: int = typer.Option(128, help="Track A: shorter-side threshold in px"),
     track: str = typer.Option(
         "both", help="Which track to run: 'turtle', 'lynx', or 'both'"

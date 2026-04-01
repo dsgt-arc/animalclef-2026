@@ -1,6 +1,6 @@
 # Proposal: Super-Resolution Preprocessing for Wildlife Re-ID
 
-**Status**: in-progress
+**Status**: completed
 **Created**: 2026-03-31
 **Author**: anthony
 

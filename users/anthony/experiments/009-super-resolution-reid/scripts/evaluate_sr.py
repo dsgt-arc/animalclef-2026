@@ -50,7 +50,7 @@ def cluster_and_ari(embeddings, true_labels, min_cluster_size=5):
     sim = cosine_similarity(embeddings)
     distance = 1 - sim
     np.fill_diagonal(distance, 0)
-    distance = np.clip(distance, 0, None)
+    distance = np.clip(distance, 0, None).astype(np.float64)
 
     clusterer = hdbscan.HDBSCAN(
         min_cluster_size=min_cluster_size,
