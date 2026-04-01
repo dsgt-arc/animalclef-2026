@@ -1,0 +1,11 @@
+<View>
+  <Header value="Turtle Head Mask QA — Accept good masks, redraw bad ones"/>
+  <Image name="image" value="$image"/>
+  <BrushLabels name="mask" toName="image">
+    <Label value="turtle" background="rgba(0, 255, 0, 0.4)"/>
+  </BrushLabels>
+  <Choices name="quality" toName="image" choice="single" showInline="true">
+    <Choice value="good" hotkey="a"/>
+    <Choice value="bad" hotkey="x"/>
+  </Choices>
+</View>
