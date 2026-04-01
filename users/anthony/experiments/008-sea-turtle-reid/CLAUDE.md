@@ -57,8 +57,20 @@ All compute must run via salloc (interactive) or sbatch (batch). Never run on lo
 # Data preparation (GPU for SAM masks)
 sbatch jobs/run-prepare-data.sbatch --max-images 200 --skip-test
 
-# Training (future)
-sbatch jobs/run-train.sbatch
+# Training
+sbatch jobs/run-train.sbatch                    # v1 smoke test
+sbatch jobs/run-train-constrained.sbatch        # v3 constrained ellipsoid
+sbatch jobs/run-train-dome.sbatch               # v4 quarter-dome
+sbatch jobs/run-train-orient.sbatch             # v5 vanilla MagicPony + orientation
+
+# Super-resolution preprocessing (array job, 16 GPU tasks)
+sbatch jobs/run-sr-turtles.sbatch
+# After completion, merge manifests:
+#   head -1 artifacts/sr-turtles/manifest_chunk00.csv > artifacts/sr-turtles/manifest.csv
+#   tail -q -n+2 artifacts/sr-turtles/manifest_chunk*.csv >> artifacts/sr-turtles/manifest.csv
+
+# Rendering / evaluation (GPU, ~10 min)
+sbatch jobs/run-script.sbatch scripts/render_v5_gallery.py
 ```
 
 ## Data
@@ -67,10 +79,16 @@ sbatch jobs/run-train.sbatch
 - **Images are already head crops** — no head detection needed
 - Train: ~7,240 images, 438 identities, organized as `train/{identity}/{image}.JPG`
 - Test: 500 images, flat directory
-- Sizes: 16px–2000px (median ~200px), all resized to 256×256 for MagicPony
+- Sizes: 16px–2000px (median ~200px), 70.6% of train under 256px
 - Species: all loggerhead turtles
 - Orientations: left (29%), right (25%), topleft (16%), topright (17%), top (10%)
 - Location: `~/scratch/animalclef-2026/data/animal-clef-2026/images/SeaTurtleID2022/`
+
+### Super-Resolved Images
+- DRCT-L x4, multi-pass (up to 3x) until shorter side >= 256px
+- Location: `~/scratch/animalclef-2026/artifacts/sr-turtles/{split}/{identity}/{file}.png`
+- Only sub-256px images are SR'd; larger images used as-is from originals
+- Manifest: `~/scratch/animalclef-2026/artifacts/sr-turtles/manifest.csv`
 
 ### MagicPony ImageDataset Format
 Each sample is a directory with:
@@ -83,7 +101,27 @@ sample_dir/
 
 ## Pipeline
 
-1. **SAM masks**: center-point prompt on head crops → binary silhouette
-2. **MagicPony training**: silhouette loss + RGB loss, learns deformable mesh + camera
-3. **UV extraction**: cylindrical projection (u=atan2(z,x), v=y/extent) → canonical texture
-4. **Re-ID matching**: compare UV textures via local descriptors or embeddings
+1. **Super-resolution** (optional): DRCT-L x4 multi-pass on sub-256px images
+2. **SAM masks**: center-point prompt on head crops → binary silhouette
+3. **MagicPony training**: silhouette loss + RGB loss, learns deformable mesh + camera
+4. **UV extraction**: cylindrical projection (u=atan2(z,x), v=y/extent) → canonical texture
+5. **Re-ID matching**: compare UV textures via local descriptors or embeddings
+
+## Model Versions
+
+| Version | Shape | Pose | Status |
+|---------|-------|------|--------|
+| v1 | Free-form SDF | Unsupervised | Blob (no silhouette signal from tight crops) |
+| v3 | Constrained ellipsoid (9 params) | Unsupervised | Good shape, distorted projection (full ellipsoid wastes 75% surface) |
+| v4 | Quarter-dome (5 params) | Unsupervised | Too rigid for real head variation |
+| v5 | Free-form SDF | Orientation-supervised | Good poses (96-99% SAM overlap), blocky shape (black padding artifact) |
+| v6 | Free-form SDF | Orientation-supervised | Planned: unpadded SR data, no black bars |
+
+## Storage
+
+- **Code/configs**: project storage (this repo)
+- **Bulk data/artifacts**: scratch (`~/scratch/animalclef-2026/`)
+  - Original images: `data/animal-clef-2026/images/SeaTurtleID2022/`
+  - SR images: `artifacts/sr-turtles/`
+  - Padded MagicPony data: experiment `artifacts/magicpony-data-padded/`
+- **Model checkpoints**: experiment `artifacts/models/` (project storage, small files)

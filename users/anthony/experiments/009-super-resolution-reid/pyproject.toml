@@ -16,6 +16,7 @@ dependencies = [
     "wildlife-datasets",
     "wildlife-tools",
     "scikit-learn",
+    "scikit-image",
     "hdbscan",
     "huggingface-hub",
     "numpy",

@@ -163,3 +163,70 @@ both tracks.
   resolution and doesn't discard detail via global resize
 - **Confidence weighting** for low-res images in clustering, rather than trying
   to enhance them
+
+---
+
+## Phase 3: Degradation-Aware SR Benchmark
+
+**Job**: 6130123 — 1h05m, COMPLETED
+**Generated**: 2026-04-01
+
+Benchmarked DRCT-L x4 on 200 stratified high-res turtle images (>256px shorter
+side, 40 per orientation) with 6 degradation types at 3 target sizes.
+
+### Results
+
+| Target | Degradation | PSNR(degraded) | PSNR(SR) | Gain | SSIM(SR) | Passes |
+|--------|-------------|---------------|----------|------|----------|--------|
+| **32px** | bicubic | 25.43 | 26.50 | **+1.07** | 0.658 | 2.0 |
+| | blur | 25.28 | 26.38 | **+1.10** | 0.649 | 2.0 |
+| | blur+jpeg | 23.09 | 22.89 | -0.21 | 0.527 | 2.0 |
+| | jpeg q50 | 23.13 | 22.88 | -0.26 | 0.527 | 2.0 |
+| | jpeg q20 | 22.04 | 21.67 | -0.37 | 0.490 | 2.0 |
+| | noise | 19.78 | 16.83 | **-2.95** | 0.246 | 2.0 |
+| **64px** | bicubic | 28.68 | 29.85 | **+1.17** | 0.797 | 1.1 |
+| | blur | 27.83 | 28.66 | **+0.83** | 0.751 | 1.1 |
+| | blur+jpeg | 25.41 | 25.23 | -0.18 | 0.605 | 1.1 |
+| | jpeg q50 | 25.62 | 25.29 | -0.33 | 0.614 | 1.1 |
+| | jpeg q20 | 24.27 | 23.79 | -0.48 | 0.553 | 1.1 |
+| | noise | 20.51 | 17.09 | **-3.42** | 0.201 | 1.1 |
+| **128px** | bicubic | 33.33 | 34.83 | **+1.50** | 0.928 | 1.0 |
+| | blur | 29.40 | 29.65 | **+0.25** | 0.802 | 1.0 |
+| | blur+jpeg | 27.54 | 27.41 | -0.12 | 0.701 | 1.0 |
+| | jpeg q50 | 28.68 | 28.21 | -0.47 | 0.750 | 1.0 |
+| | jpeg q20 | 26.78 | 26.20 | -0.58 | 0.667 | 1.0 |
+| | noise | 21.03 | 17.31 | **-3.72** | 0.201 | 1.0 |
+
+### Analysis
+
+**DRCT helps only on bicubic degradation** (its training distribution):
++1.1 to +1.5 dB PSNR gain. This is expected — the model learned to invert
+bicubic downsampling.
+
+**DRCT hurts on JPEG degradation**: -0.2 to -0.6 dB. The model amplifies
+JPEG block artifacts and ringing instead of removing them. Worse at higher
+quality (q50 vs q20) because the artifacts are more structured.
+
+**DRCT severely hurts on noise**: -3.0 to -3.7 dB. The model treats noise
+as signal and amplifies it through the upscaling network.
+
+**Blur is borderline**: Small positive gain (+0.25 to +1.1 dB). DRCT can
+partially deconvolve Gaussian blur, but this wasn't in its training set so
+gains are modest.
+
+### Implications
+
+The real low-res turtle images are almost certainly **JPEG-compressed crops**
+(the dataset is .JPG files), not clean bicubic downsamples. This means DRCT
+is likely amplifying JPEG artifacts on the actual data, not recovering detail.
+
+**Recommendation**: Before SR, apply a JPEG artifact removal / denoising step
+(NAFNet, Restormer, or FBCNN which is specifically designed for JPEG). Or use
+an SR model trained on realistic degradations (Real-ESRGAN degradation pipeline
+but with a regression loss instead of GAN loss to avoid hallucination).
+
+### Artifacts
+
+- Per-image results: `artifacts/benchmark/results.csv`
+- Aggregated summary: `artifacts/benchmark/summary.csv`
+- Visual comparison: `artifacts/benchmark/sample_grid.png`
