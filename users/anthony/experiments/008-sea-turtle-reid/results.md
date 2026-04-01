@@ -302,9 +302,51 @@ If this works, we should see:
 If this still produces a blob, the free-form SDF may be fundamentally
 unsuitable for single-image head crops and we should pivot to 2D methods.
 
+### v5 Results (2026-04-01)
+
+**Job 6086010 COMPLETED** — 50K iters, 8h on RTX 6000.
+
+Gallery: `artifacts/exploration/v5_renders/v5_gallery.png`
+
+**Pose estimation is excellent**: 96-99% SAM overlap across all 5 orientations.
+Orientation supervision eliminated the random exploration phase entirely.
+
+**Shape is blocky**: The canonical mesh is a U-shaped slab / chair shape — not
+a turtle head. The free-form SDF converged to minimize silhouette loss on
+rectangular padded crops. Better than v1 blob (clear structure) but not
+anatomically meaningful.
+
+**Root cause**: Black padding (CONTENT_SIZE=170 in 256×256) creates a
+rectangular foreground. The SDF learns a box because that's what minimizes
+silhouette loss on rectangular crops. This is a fundamental limitation of the
+padding approach, not the SDF capacity.
+
+### Pivot: Enhanced Preprocessing Pipeline
+
+Instead of trying another MagicPony variant, we redesigned the preprocessing
+pipeline to fix the root causes. See concept docs:
+- `docs/concepts/enhanced-turtle-preprocessing-pipeline.md`
+- `docs/concepts/grayscale-preprocessing-underwater-reid.md`
+- `docs/concepts/semi-supervised-turtle-segmentation.md`
+
+**Pipeline v2**: FBCNN dejpeg → DRCT x4 SR → resize 512 → grayscale + hist
+stretch + unsharp → local variance + convex hull mask
+
+Key findings from exploration:
+- CLAHE has block artifacts — hist stretch + unsharp is artifact-free
+- DRCT amplifies JPEG artifacts (exp 009 Phase 3: -0.5 dB on JPEG images)
+- FBCNN dejpeg before DRCT produces cleaner results
+- Local variance + convex hull (win=31) captures head outline well
+- Convex hull smooths jagged boundaries into clean shapes
+
+Enhanced dataset v2 generating (job 6165532). Label Studio QA setup complete
+for mask review + image exclusion (full body, occluded, blur).
+
 ### Next Steps
 
-- [ ] Check v5 training at ~10K iters (shape forming?)
-- [ ] Compare v5 shape vs v3 ellipsoid vs v4 dome
-- [ ] Pixel projection evaluation if shape is good
-- [ ] Decision: 3D UV re-ID vs 2D pose-aligned embeddings
+- [ ] Complete v2 dataset generation
+- [ ] Regenerate Label Studio tarball from v2
+- [ ] Label Studio QA pass: accept/redraw/exclude
+- [ ] Test SAM/MagicPony on grayscale input
+- [ ] Fine-tune SAM decoder on QA'd masks
+- [ ] MagicPony v6: train on enhanced unpadded data
