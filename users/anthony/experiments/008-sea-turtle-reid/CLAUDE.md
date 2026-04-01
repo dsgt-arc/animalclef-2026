@@ -65,12 +65,18 @@ sbatch jobs/run-train-orient.sbatch             # v5 vanilla MagicPony + orienta
 
 # Super-resolution preprocessing (array job, 16 GPU tasks)
 sbatch jobs/run-sr-turtles.sbatch
-# After completion, merge manifests:
-#   head -1 artifacts/sr-turtles/manifest_chunk00.csv > artifacts/sr-turtles/manifest.csv
-#   tail -q -n+2 artifacts/sr-turtles/manifest_chunk*.csv >> artifacts/sr-turtles/manifest.csv
+
+# Enhanced dataset generation (array job, 8 CPU tasks)
+# SR → grayscale + hist stretch + unsharp → variance mask → 512x512
+sbatch jobs/run-prepare-enhanced.sbatch
 
 # Rendering / evaluation (GPU, ~10 min)
 sbatch jobs/run-script.sbatch scripts/render_v5_gallery.py
+
+# Gallery scripts (CPU)
+sbatch jobs/run-script-cpu.sbatch scripts/gallery_enhancement_methods.py
+sbatch jobs/run-script-cpu.sbatch scripts/gallery_segmentation.py
+sbatch jobs/run-script-cpu.sbatch scripts/gallery_variance_tuning.py
 ```
 
 ## Data
@@ -90,22 +96,36 @@ sbatch jobs/run-script.sbatch scripts/render_v5_gallery.py
 - Only sub-256px images are SR'd; larger images used as-is from originals
 - Manifest: `~/scratch/animalclef-2026/artifacts/sr-turtles/manifest.csv`
 
+### Enhanced Dataset (v6)
+- Location: `~/scratch/animalclef-2026/artifacts/turtle-enhanced-512/`
+- Grayscale + hist stretch + unsharp, 512×512
+- Variance + convex hull masks (win=31, morph=11, blur=3)
+- Uses SR images for sub-256px originals, raw originals otherwise
+- Structure: `{split}/{identity}/{stem}/rgb.png` + `mask.png`
+
 ### MagicPony ImageDataset Format
 Each sample is a directory with:
 ```
 sample_dir/
-  rgb.png          # 256×256 RGB
-  mask.png         # 256×256 binary silhouette (from SAM)
+  rgb.png          # 256×256 or 512×512 RGB (grayscale as 3-channel for v6)
+  mask.png         # binary silhouette
   metadata.json    # {"clip_frame_id", "crop_box_xyxy", "video_frame_height/width", "video_frame_id"}
 ```
 
-## Pipeline
+## Pipeline (v6 — enhanced)
 
-1. **Super-resolution** (optional): DRCT-L x4 multi-pass on sub-256px images
-2. **SAM masks**: center-point prompt on head crops → binary silhouette
-3. **MagicPony training**: silhouette loss + RGB loss, learns deformable mesh + camera
-4. **UV extraction**: cylindrical projection (u=atan2(z,x), v=y/extent) → canonical texture
-5. **Re-ID matching**: compare UV textures via local descriptors or embeddings
+1. **Super-resolution**: DRCT-L x4 multi-pass on sub-256px images (6,295 images SR'd)
+2. **Grayscale + enhance**: hist stretch (1st/99th pct) + unsharp (sigma=5, strength=1.5)
+3. **Segmentation**: local variance (win=31, blur=3, morph=11) + convex hull
+4. **Resize to 512×512**: no black padding
+5. **MagicPony training**: silhouette loss + RGB loss on enhanced grayscale data
+6. **UV extraction**: cylindrical projection → canonical texture
+7. **Re-ID matching**: compare UV textures
+
+### Previous Pipeline (v1-v5)
+1. SAM masks on raw color images → binary silhouette
+2. Pad to 256×256 with black borders (CONTENT_SIZE=170)
+3. MagicPony training
 
 ## Model Versions
 
@@ -115,7 +135,7 @@ sample_dir/
 | v3 | Constrained ellipsoid (9 params) | Unsupervised | Good shape, distorted projection (full ellipsoid wastes 75% surface) |
 | v4 | Quarter-dome (5 params) | Unsupervised | Too rigid for real head variation |
 | v5 | Free-form SDF | Orientation-supervised | Good poses (96-99% SAM overlap), blocky shape (black padding artifact) |
-| v6 | Free-form SDF | Orientation-supervised | Planned: unpadded SR data, no black bars |
+| v6 | Free-form SDF | Orientation-supervised | Planned: enhanced grayscale 512px, variance masks, no padding |
 
 ## Storage
 
@@ -123,5 +143,7 @@ sample_dir/
 - **Bulk data/artifacts**: scratch (`~/scratch/animalclef-2026/`)
   - Original images: `data/animal-clef-2026/images/SeaTurtleID2022/`
   - SR images: `artifacts/sr-turtles/`
-  - Padded MagicPony data: experiment `artifacts/magicpony-data-padded/`
+  - Enhanced dataset (v6): `artifacts/turtle-enhanced-512/`
+  - Padded MagicPony data (v1-v5): experiment `artifacts/magicpony-data-padded/`
 - **Model checkpoints**: experiment `artifacts/models/` (project storage, small files)
+- **Exploration galleries**: experiment `artifacts/exploration/color-normalization/`
