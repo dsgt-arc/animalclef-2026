@@ -1,11 +1,16 @@
 <View>
-  <Header value="Turtle Head Mask QA — Accept good masks, redraw bad ones"/>
+  <Header value="Turtle Head Mask QA — Accept, redraw, or exclude"/>
   <Image name="image" value="$image"/>
   <BrushLabels name="mask" toName="image">
     <Label value="turtle" background="rgba(0, 255, 0, 0.4)"/>
   </BrushLabels>
   <Choices name="quality" toName="image" choice="single" showInline="true">
     <Choice value="good" hotkey="a"/>
-    <Choice value="bad" hotkey="x"/>
+    <Choice value="bad_mask" hotkey="x"/>
+    <Choice value="exclude" hotkey="d"/>
   </Choices>
+  <TextArea name="exclude_reason" toName="image"
+            placeholder="Reason for exclusion (optional)"
+            whenChoiceValue="exclude"
+            rows="1" maxSubmissions="1"/>
 </View>
