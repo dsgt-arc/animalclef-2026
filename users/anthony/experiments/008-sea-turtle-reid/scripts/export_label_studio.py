@@ -87,6 +87,7 @@ def main(
     output_dir: Path = typer.Option(
         Path("label-studio/export"), help="Output directory for Label Studio data"
     ),
+    display_size: int = typer.Option(128, help="Resize images to this size for labeling"),
     outliers_only: bool = typer.Option(
         False, help="Only export outlier masks (<20%% or >95%% coverage)"
     ),
@@ -119,20 +120,29 @@ def main(
             skipped += 1
             continue
 
-        # Build a stable image ID from the path
-        # e.g. train/t001/CAluWEgwPX_1 → train_t001_CAluWEgwPX_1
-        rel = sample_dir.relative_to(enhanced_dir)
-        image_id = str(rel).replace("/", "_")
+        # Build stable image ID
+        image_id = str(sample_dir.relative_to(enhanced_dir)).replace("/", "_")
 
-        # Copy image to export dir
+        # Resize image for labeling and save to export dir
         dest = images_dir / f"{image_id}.png"
         if not dest.exists():
-            Image.open(rgb_path).save(dest)
+            img = Image.open(rgb_path)
+            if display_size and display_size != img.size[0]:
+                img = img.resize((display_size, display_size), Image.LANCZOS)
+            img.save(dest)
 
-        # Create pre-annotation with base64 PNG mask
-        mask_b64 = mask_to_b64png(mask_arr)
+        # Resize mask to match display size
+        if display_size and display_size != mask_arr.shape[0]:
+            mask_resized = np.array(
+                Image.fromarray(mask_arr).resize((display_size, display_size), Image.NEAREST)
+            )
+        else:
+            mask_resized = mask_arr
 
-        h, w = mask_arr.shape
+        # Pre-annotation: base64 PNG mask (small binary mask)
+        mask_b64 = mask_to_b64png(mask_resized)
+
+        h, w = mask_resized.shape
         task = {
             "data": {
                 "image": f"/data/local-files/?d=images/{image_id}.png",
