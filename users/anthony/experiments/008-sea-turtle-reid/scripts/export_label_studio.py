@@ -165,8 +165,23 @@ def main(
 
     print(f"\nExported {len(tasks)} tasks (skipped {skipped} within normal range)")
 
-    # Sort by coverage so outliers appear first
-    tasks.sort(key=lambda t: t["meta"]["coverage"])
+    # Compute z-scores and sort by |z-score| descending (worst outliers first)
+    coverages = np.array([t["meta"]["coverage"] for t in tasks])
+    mean_cov = coverages.mean()
+    std_cov = coverages.std()
+    if std_cov > 0:
+        zscores = (coverages - mean_cov) / std_cov
+    else:
+        zscores = np.zeros_like(coverages)
+
+    for i, t in enumerate(tasks):
+        t["meta"]["zscore"] = round(float(zscores[i]), 2)
+
+    # Sort by |z-score| descending — most anomalous masks first
+    tasks.sort(key=lambda t: abs(t["meta"]["zscore"]), reverse=True)
+
+    print(f"Coverage: mean={mean_cov:.1f}%, std={std_cov:.1f}%")
+    print(f"Top outliers: {[t['meta']['coverage'] for t in tasks[:5]]}")
 
     # Save JSON
     json_path = output_dir / "tasks.json"
