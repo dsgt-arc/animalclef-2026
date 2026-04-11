@@ -1,10 +1,3 @@
----
-name: Experiment Validate
-description: Validate an experiment's structure and completeness.
-category: Research
-tags: [experiment, validate]
----
-
 **Purpose**
 
 Validate that an experiment follows the required structure and has all necessary components. Run before requesting approval or marking complete.

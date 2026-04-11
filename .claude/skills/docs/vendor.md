@@ -1,10 +1,3 @@
----
-name: Docs: Vendor
-description: Document an external tool, library, or dataset.
-category: Research Docs
-tags: [docs, vendor]
----
-
 **Purpose**
 
 Create documentation for external tools, libraries, datasets, or models that are relevant to the project. Vendor docs capture how external resources fit into our pipeline.

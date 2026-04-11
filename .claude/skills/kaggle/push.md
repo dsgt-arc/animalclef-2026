@@ -1,5 +1,3 @@
-# Kaggle Push Command
-
 Push a notebook to Kaggle and optionally submit to the competition.
 
 ## Arguments

@@ -1,5 +1,3 @@
-# Kaggle Leaderboard Check
-
 Check the current leaderboard status for the competition.
 
 ## Arguments

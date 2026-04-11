@@ -1,10 +1,3 @@
----
-name: Docs: Reference
-description: Capture external knowledge from papers, articles, or deep research.
-category: Research Docs
-tags: [docs, reference, literature]
----
-
 **Purpose**
 
 Create a reference document to capture external knowledge (papers, articles, deep research outputs) that may inform concepts or experiments.

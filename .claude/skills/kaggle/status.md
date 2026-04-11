@@ -1,5 +1,3 @@
-# Kaggle Kernel Status Command
-
 Check the status of a Kaggle kernel.
 
 ## Arguments

@@ -1,10 +1,3 @@
----
-name: "Docs: Kaggle Summary"
-description: Summarize vendored Kaggle notebooks and datasets for clean-room reference.
-category: Research Docs
-tags: [docs, kaggle, notebook, reference]
----
-
 **Purpose**
 
 Read vendored Kaggle notebooks/datasets and produce clean-room summaries that capture all relevant ideas, techniques, and results without copying code. The goal is to extract enough context that approaches can be independently reimplemented.

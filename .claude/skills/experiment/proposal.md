@@ -1,10 +1,3 @@
----
-name: Experiment Proposal
-description: Propose and scaffold a new experiment with hypothesis and method.
-category: Research
-tags: [experiment, proposal]
----
-
 **Purpose**
 
 Create an experiment to test a hypothesis from a concept. Experiments have two phases: proposal (before running) and results (after completion).

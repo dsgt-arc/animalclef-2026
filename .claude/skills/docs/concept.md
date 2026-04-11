@@ -1,10 +1,3 @@
----
-name: Docs: Concept
-description: Explore and document an idea or hypothesis before experimenting.
-category: Research Docs
-tags: [docs, concept, hypothesis]
----
-
 **Purpose**
 
 Create a concept document to explore an idea, hypothesis, or research direction. Concepts synthesize knowledge from references and lead to testable experiments.

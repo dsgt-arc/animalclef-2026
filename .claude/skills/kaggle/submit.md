@@ -1,5 +1,3 @@
-# Kaggle Submission Command
-
 Submit a kernel to the AnimalCLEF 2026 competition.
 
 ## Arguments

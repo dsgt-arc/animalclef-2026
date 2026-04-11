@@ -1,10 +1,3 @@
----
-name: Experiment Result
-description: Record observations and analysis for a completed experiment.
-category: Research
-tags: [experiment, result]
----
-
 **Purpose**
 
 Add results to a completed experiment. This documents what happened, whether the hypothesis was confirmed or rejected, and what comes next.

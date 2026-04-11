@@ -1,5 +1,3 @@
-# Kaggle Package Build Command
-
 Build model weights and/or dependency wheels for Kaggle submission.
 
 ## Arguments

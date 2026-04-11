@@ -1,8 +1,6 @@
 ---
-name: "Experiment: Analyze"
-description: "Analyze a user experiment run in users/evan/experiments."
-category: User Experiments
-tags: [experiment, analysis, results]
+name: analyze-experiment
+description: Analyze a user experiment run in users/evan/experiments.
 ---
 
 Experiment directory: $ARGUMENTS
