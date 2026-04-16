@@ -63,4 +63,5 @@ class LizardBuildSubmission(BuildSpeciesSubmission):
             data_root=self.data_root,
             artifact_root=self.artifact_root,
             config_path=self.config_path,
+            limit=self.limit,
         )
