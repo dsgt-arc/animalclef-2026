@@ -19,11 +19,11 @@ species:
   LynxID2025:
     model_type: miewid
     image_size: 512
-    retrieval_k_test: 16
-    pair_k_test: 8
-    retrieval_k_train: 12
-    pair_k_train: 8
-    train_pair_topk: 16
+    retrieval_k_test: 12
+    pair_k_test: 6
+    retrieval_k_train: 8
+    pair_k_train: 6
+    train_pair_topk: 12
     tau_core: 0.93
     tau_expand: 0.88
     leiden_resolution: 0.02
@@ -34,19 +34,19 @@ species:
     known_attach_support: 2
     local_max_side: 384
     local_max_kp: 1024
-    max_pos_per_img: 4
-    max_neg_per_img: 4
+    max_pos_per_img: 3
+    max_neg_per_img: 3
     min_lg_strong_matches: 3
     min_k_matches: 8
 
   SalamanderID2025:
     model_type: miewid
     image_size: 512
-    retrieval_k_test: 16
-    pair_k_test: 8
-    retrieval_k_train: 12
-    pair_k_train: 8
-    train_pair_topk: 16
+    retrieval_k_test: 12
+    pair_k_test: 6
+    retrieval_k_train: 8
+    pair_k_train: 6
+    train_pair_topk: 12
     tau_core: 0.96
     tau_expand: 0.88
     leiden_resolution: 0.03
@@ -57,19 +57,19 @@ species:
     known_attach_support: 2
     local_max_side: 384
     local_max_kp: 1024
-    max_pos_per_img: 4
-    max_neg_per_img: 4
+    max_pos_per_img: 3
+    max_neg_per_img: 3
     min_lg_strong_matches: 3
     min_k_matches: 8
 
   SeaTurtleID2022:
     model_type: megadescriptor
     image_size: 384
-    retrieval_k_test: 16
-    pair_k_test: 8
-    retrieval_k_train: 12
-    pair_k_train: 8
-    train_pair_topk: 16
+    retrieval_k_test: 12
+    pair_k_test: 6
+    retrieval_k_train: 8
+    pair_k_train: 6
+    train_pair_topk: 12
     tau_core: 0.92
     tau_expand: 0.85
     leiden_resolution: 0.02
@@ -80,16 +80,16 @@ species:
     known_attach_support: 2
     local_max_side: 384
     local_max_kp: 1024
-    max_pos_per_img: 4
-    max_neg_per_img: 4
+    max_pos_per_img: 3
+    max_neg_per_img: 3
     min_lg_strong_matches: 3
     min_k_matches: 8
 
   TexasHornedLizards:
     model_type: miewid
     image_size: 512
-    retrieval_k_test: 16
-    pair_k_test: 8
+    retrieval_k_test: 12
+    pair_k_test: 6
     retrieval_k_train: 0
     pair_k_train: 0
     train_pair_topk: 0
