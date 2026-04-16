@@ -48,6 +48,7 @@ would break CPU-only installs.
 from __future__ import annotations
 
 import os
+from collections import OrderedDict
 from typing import Any, Dict, Iterable, Optional, Tuple
 
 import numpy as np
@@ -56,13 +57,18 @@ import torch
 from PIL import Image, UnidentifiedImageError
 
 from ..data import get_species_meta, load_dataset
-from .base import BaseTask
+from .base import BaseTask, atomic_write_path
 from .retrieval import (
     TopKRetrieval,
     build_neighbor_sets,
     directed_pairs,
     unique_sym_pairs,
 )
+
+
+# Defaults used if callers don't pass explicit cache caps.
+DEFAULT_IMAGE_CACHE_SIZE = 2048
+DEFAULT_FEATURE_CACHE_SIZE = 8192
 
 
 LIGHTGLUE_MATCHER_CONF = dict(
@@ -363,7 +369,12 @@ class KorniaSIFTBranch:
 
 
 class LocalFeatureStore:
-    """Per-path image + feature cache across all active local-match branches."""
+    """Per-path image + feature cache across all active local-match branches.
+
+    The image and feature caches are bounded LRUs — on a large test set the
+    unbounded dict previously grew until the process OOM'd. Size limits can
+    be tuned per-task via ``image_cache_size`` / ``feature_cache_size``.
+    """
 
     def __init__(
         self,
@@ -372,13 +383,19 @@ class LocalFeatureStore:
         max_kp: int,
         active_branches: Iterable[str],
         device,
+        image_cache_size: int = DEFAULT_IMAGE_CACHE_SIZE,
+        feature_cache_size: int = DEFAULT_FEATURE_CACHE_SIZE,
     ):
         self.root_dir = root_dir
         self.max_side = max_side
         self.device = device
         self.active_branches = tuple(active_branches)
-        self.image_cache: Dict[str, Any] = {}
-        self.feature_cache: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self.image_cache_size = int(image_cache_size)
+        self.feature_cache_size = int(feature_cache_size)
+        self.image_cache: "OrderedDict[str, Any]" = OrderedDict()
+        self.feature_cache: "OrderedDict[Tuple[str, str], Dict[str, Any]]" = (
+            OrderedDict()
+        )
 
         self.lg_branches: Dict[str, OfficialLightGlueBranch] = {}
         if "lg_superpoint" in self.active_branches:
@@ -403,12 +420,16 @@ class LocalFeatureStore:
             self.k_sift = KorniaSIFTBranch(max_kp, device)
 
     def get_image(self, rel_path: str):
-        if rel_path not in self.image_cache:
-            abs_path = os.path.join(self.root_dir, rel_path)
-            self.image_cache[rel_path] = load_rgb_tensor(
-                abs_path, max_side=self.max_side
-            )
-        return self.image_cache[rel_path]
+        if rel_path in self.image_cache:
+            self.image_cache.move_to_end(rel_path)
+            return self.image_cache[rel_path]
+        abs_path = os.path.join(self.root_dir, rel_path)
+        image = load_rgb_tensor(abs_path, max_side=self.max_side)
+        self.image_cache[rel_path] = image
+        if self.image_cache_size > 0:
+            while len(self.image_cache) > self.image_cache_size:
+                self.image_cache.popitem(last=False)
+        return image
 
     def _extract(self, rel_path: str, branch: str) -> Dict[str, Any]:
         image = self.get_image(rel_path)
@@ -422,9 +443,15 @@ class LocalFeatureStore:
 
     def get(self, rel_path: str, branch: str) -> Dict[str, Any]:
         key = (rel_path, branch)
-        if key not in self.feature_cache:
-            self.feature_cache[key] = self._extract(rel_path, branch)
-        return self.feature_cache[key]
+        if key in self.feature_cache:
+            self.feature_cache.move_to_end(key)
+            return self.feature_cache[key]
+        feats = self._extract(rel_path, branch)
+        self.feature_cache[key] = feats
+        if self.feature_cache_size > 0:
+            while len(self.feature_cache) > self.feature_cache_size:
+                self.feature_cache.popitem(last=False)
+        return feats
 
     def summarize_pair(self, path0: str, path1: str) -> Dict[str, float]:
         out: Dict[str, float] = {}
@@ -485,6 +512,8 @@ class RunLocalMatching(BaseTask):
             "active_local_branches",
             ["lg_superpoint", "lg_sift", "lg_aliked", "lg_disk"],
         )
+        cfg.setdefault("image_cache_size", DEFAULT_IMAGE_CACHE_SIZE)
+        cfg.setdefault("feature_cache_size", DEFAULT_FEATURE_CACHE_SIZE)
         return cfg
 
     def requires(self):
@@ -516,7 +545,7 @@ class RunLocalMatching(BaseTask):
         tg_sim = knn["tg_sim"] if has_tg else None
 
         dataset = load_dataset(str(self.data_root))
-        meta = dataset.metadata.copy()
+        meta = dataset.metadata
         sp_test = get_species_meta(
             meta, str(self.species), "test", limit=int(self.limit)
         )
@@ -533,6 +562,8 @@ class RunLocalMatching(BaseTask):
             max_kp=int(cfg["local_max_kp"]),
             active_branches=tuple(cfg["active_local_branches"]),
             device=device,
+            image_cache_size=int(cfg["image_cache_size"]),
+            feature_cache_size=int(cfg["feature_cache_size"]),
         )
 
         # test-test pairs
@@ -577,6 +608,5 @@ class RunLocalMatching(BaseTask):
 
         combined = pd.concat([pair_tt, pair_tg], ignore_index=True)
 
-        out_path = self.output().path
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        combined.to_parquet(out_path, index=False)
+        with atomic_write_path(self.output().path) as tmp_path:
+            combined.to_parquet(tmp_path, index=False)

@@ -33,7 +33,6 @@ imports cleanly on CPU-only machines.
 
 from __future__ import annotations
 
-import os
 from typing import List
 
 import luigi
@@ -42,7 +41,7 @@ from tqdm.auto import tqdm
 
 from ..data import get_species_meta, load_dataset, make_loader
 from ..models import get_global_transform, get_model
-from .base import BaseTask
+from .base import BaseTask, atomic_write_path
 
 
 def extract_global_features(
@@ -114,9 +113,8 @@ class ExtractGlobalFeatures(BaseTask):
         image_size = int(cfg.get("image_size", 512))
 
         dataset = load_dataset(str(self.data_root))
-        meta = dataset.metadata.copy()
         sp_meta = get_species_meta(
-            meta, str(self.species), str(self.split), limit=int(self.limit)
+            dataset.metadata, str(self.species), str(self.split), limit=int(self.limit)
         )
         if len(sp_meta) == 0:
             raise RuntimeError(
@@ -132,11 +130,10 @@ class ExtractGlobalFeatures(BaseTask):
             image_size,
         )
 
-        out_path = self.output().path
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
         payload = {
             "features": feats,
             "image_ids": sp_meta["image_id"].astype(str).tolist(),
             "paths": sp_meta["path"].astype(str).tolist(),
         }
-        torch.save(payload, out_path)
+        with atomic_write_path(self.output().path) as tmp_path:
+            torch.save(payload, tmp_path)

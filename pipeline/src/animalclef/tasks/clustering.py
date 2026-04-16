@@ -48,7 +48,6 @@ and emit an empty ``comp_attach``.
 from __future__ import annotations
 
 import json
-import os
 from typing import Any, Dict, Iterable
 
 import igraph as ig
@@ -57,11 +56,31 @@ import numpy as np
 import pandas as pd
 
 from ..data import get_species_meta, load_dataset
-from .base import BaseTask
+from .base import BaseTask, atomic_write_path
 from .calibration import ScorePairs
 
 
 SEED = 42
+
+
+def write_labels_and_attach(
+    labels_path: str,
+    attach_path: str,
+    comp_labels: np.ndarray,
+    comp_attach: Dict[int, str],
+) -> None:
+    """Atomically write labels.npy + comp_attach.json.
+
+    ``np.save`` appends ``.npy`` to a string path, so write through an
+    explicit file handle to preserve the tmp filename used by
+    ``atomic_write_path``.
+    """
+    with atomic_write_path(labels_path) as tmp_path:
+        with open(tmp_path, "wb") as f:
+            np.save(f, comp_labels)
+    with atomic_write_path(attach_path) as tmp_path:
+        with open(tmp_path, "w") as f:
+            json.dump({int(k): str(v) for k, v in comp_attach.items()}, f)
 
 
 class UnionFind:
@@ -280,7 +299,7 @@ class ClusterSpecies(BaseTask):
         pair_tg = scored[scored["collection"] == "tg"].reset_index(drop=True)
 
         dataset = load_dataset(str(self.data_root))
-        meta = dataset.metadata.copy()
+        meta = dataset.metadata
         sp_test = get_species_meta(
             meta, str(self.species), "test", limit=int(self.limit)
         )
@@ -299,7 +318,6 @@ class ClusterSpecies(BaseTask):
             )
 
         outs = self.output()
-        os.makedirs(os.path.dirname(outs["labels"].path), exist_ok=True)
-        np.save(outs["labels"].path, comp_labels)
-        with open(outs["attach"].path, "w") as f:
-            json.dump({int(k): str(v) for k, v in comp_attach.items()}, f)
+        write_labels_and_attach(
+            outs["labels"].path, outs["attach"].path, comp_labels, comp_attach
+        )

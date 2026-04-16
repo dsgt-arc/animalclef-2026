@@ -29,14 +29,14 @@ explode into a 30-minute full-dataset timeout.
 
 from __future__ import annotations
 
-import json
-import os
-
-import numpy as np
 import pandas as pd
 
 from ..data import get_species_meta, load_dataset
-from ..tasks.clustering import ClusterSpecies, cluster_test_pairs
+from ..tasks.clustering import (
+    ClusterSpecies,
+    cluster_test_pairs,
+    write_labels_and_attach,
+)
 from ..tasks.submission import BuildSpeciesSubmission
 
 
@@ -60,18 +60,16 @@ class LizardClusterSpecies(ClusterSpecies):
         pair_tt = scored[scored["collection"] == "tt"].reset_index(drop=True)
 
         dataset = load_dataset(str(self.data_root))
-        meta = dataset.metadata.copy()
         sp_test = get_species_meta(
-            meta, str(self.species), "test", limit=int(self.limit)
+            dataset.metadata, str(self.species), "test", limit=int(self.limit)
         )
 
         comp_labels = cluster_test_pairs(pair_tt, len(sp_test), cfg)
 
         outs = self.output()
-        os.makedirs(os.path.dirname(outs["labels"].path), exist_ok=True)
-        np.save(outs["labels"].path, comp_labels)
-        with open(outs["attach"].path, "w") as f:
-            json.dump({}, f)
+        write_labels_and_attach(
+            outs["labels"].path, outs["attach"].path, comp_labels, {}
+        )
 
 
 class LizardBuildSubmission(BuildSpeciesSubmission):

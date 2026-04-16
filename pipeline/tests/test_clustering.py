@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import os
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -12,6 +15,7 @@ from animalclef.tasks.clustering import (
     attach_components_to_known,
     cluster_test_pairs,
     cluster_test_pairs_cc,
+    write_labels_and_attach,
 )
 
 
@@ -142,3 +146,33 @@ class TestAttachComponentsToKnown:
             np.array([0], dtype=np.int32), pd.DataFrame(), train_meta, cluster_cfg
         )
         assert attach == {}
+
+
+class TestWriteLabelsAndAttach:
+    def test_round_trip(self, tmp_path):
+        labels = np.array([0, 0, 1, 2], dtype=np.int32)
+        attach = {0: "known_a", 2: "known_b"}
+        labels_path = str(tmp_path / "sub" / "labels.npy")
+        attach_path = str(tmp_path / "sub" / "comp_attach.json")
+
+        write_labels_and_attach(labels_path, attach_path, labels, attach)
+
+        assert os.path.exists(labels_path)
+        assert os.path.exists(attach_path)
+        np.testing.assert_array_equal(np.load(labels_path), labels)
+        with open(attach_path) as f:
+            recovered = json.load(f)
+        # JSON keys are always strings after round-trip; helper coerces
+        # int -> str during write, values remain str.
+        assert recovered == {"0": "known_a", "2": "known_b"}
+
+    def test_exact_filename_no_npy_suffix_appended(self, tmp_path):
+        """np.save normally appends .npy to string paths; helper must not."""
+        labels_path = str(tmp_path / "labels.npy")
+        attach_path = str(tmp_path / "attach.json")
+        write_labels_and_attach(
+            labels_path, attach_path, np.array([0], dtype=np.int32), {}
+        )
+        # No spurious "labels.npy.npy" sidecar.
+        children = sorted(p.name for p in tmp_path.iterdir())
+        assert children == ["attach.json", "labels.npy"]

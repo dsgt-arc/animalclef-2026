@@ -66,12 +66,11 @@ import luigi
 import numpy as np
 import pandas as pd
 import torch
-import yaml
 from sklearn.isotonic import IsotonicRegression
 from sklearn.model_selection import train_test_split
 
 from ..data import get_species_meta, load_dataset
-from .base import BaseTask, SPECIES_WITH_TRAIN
+from .base import BaseTask, SPECIES_WITH_TRAIN, _load_yaml_cached, atomic_write_path
 from .features import ExtractGlobalFeatures
 from .matching import LocalFeatureStore, RunLocalMatching
 from .retrieval import build_neighbor_sets, topk_search_gpu
@@ -335,8 +334,7 @@ class FitPairModel(luigi.Task):
     def _load_species_cfgs(self) -> Dict[str, Dict[str, Any]]:
         if not self.config_path:
             return {sp: {} for sp in SPECIES_WITH_TRAIN}
-        with open(str(self.config_path)) as f:
-            raw = yaml.safe_load(f) or {}
+        raw = _load_yaml_cached(os.path.abspath(str(self.config_path)))
         defaults = raw.get("defaults", {}) or {}
         species_cfgs = raw.get("species", {}) or {}
         return {
@@ -348,7 +346,7 @@ class FitPairModel(luigi.Task):
         cfgs = self._load_species_cfgs()
         reqs = self.requires()
         dataset = load_dataset(str(self.data_root))
-        meta = dataset.metadata.copy()
+        meta = dataset.metadata
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         train_pair_dfs: Dict[str, pd.DataFrame] = {}
@@ -440,18 +438,19 @@ class FitPairModel(luigi.Task):
         )
 
         out = self.output()
-        os.makedirs(os.path.dirname(out["model"].path), exist_ok=True)
-        with open(out["model"].path, "wb") as f:
-            pickle.dump(model, f)
-        with open(out["iso_map"].path, "wb") as f:
-            pickle.dump(
-                {
-                    "global": global_iso,
-                    "species": species_iso,
-                    "feature_cols": feature_cols,
-                },
-                f,
-            )
+        with atomic_write_path(out["model"].path) as tmp_path:
+            with open(tmp_path, "wb") as f:
+                pickle.dump(model, f)
+        with atomic_write_path(out["iso_map"].path) as tmp_path:
+            with open(tmp_path, "wb") as f:
+                pickle.dump(
+                    {
+                        "global": global_iso,
+                        "species": species_iso,
+                        "feature_cols": feature_cols,
+                    },
+                    f,
+                )
 
 
 class ScorePairs(BaseTask):
@@ -501,6 +500,5 @@ class ScorePairs(BaseTask):
         else:
             scored = predict_pair_prob(model, iso, pair_df, feature_cols)
 
-        out_path = self.output().path
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        scored.to_parquet(out_path, index=False)
+        with atomic_write_path(self.output().path) as tmp_path:
+            scored.to_parquet(tmp_path, index=False)

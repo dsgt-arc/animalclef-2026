@@ -48,7 +48,7 @@ from sklearn.metrics import adjusted_rand_score
 import luigi
 
 from ..data import get_species_meta, load_dataset
-from .base import BaseTask, ALL_SPECIES
+from .base import BaseTask, ALL_SPECIES, atomic_write_path
 from .clustering import ClusterSpecies
 
 
@@ -101,17 +101,15 @@ def write_submission(
     filled with ``cluster_error_0`` to preserve the submission schema. Writes
     the parent directory if it doesn't already exist.
     """
-    output_dir = os.path.dirname(output_path)
-    if output_dir:
-        os.makedirs(output_dir, exist_ok=True)
-
     if sample_submission_path is not None:
         sample = pd.read_csv(sample_submission_path)
         pred_map = dict(zip(preds["image_id"], preds["cluster"], strict=True))
         sample["cluster"] = sample["image_id"].map(pred_map).fillna("cluster_error_0")
-        sample.to_csv(output_path, index=False)
+        with atomic_write_path(output_path) as tmp_path:
+            sample.to_csv(tmp_path, index=False)
     else:
-        preds[["image_id", "cluster"]].to_csv(output_path, index=False)
+        with atomic_write_path(output_path) as tmp_path:
+            preds[["image_id", "cluster"]].to_csv(tmp_path, index=False)
 
 
 def compute_ari(labels_true: Iterable[Any], labels_pred: Iterable[Any]) -> float:
@@ -150,7 +148,7 @@ class BuildSpeciesSubmission(BaseTask):
         comp_attach = {int(k): str(v) for k, v in raw_attach.items()}
 
         dataset = load_dataset(str(self.data_root))
-        meta = dataset.metadata.copy()
+        meta = dataset.metadata
         sp_test = get_species_meta(
             meta, str(self.species), "test", limit=int(self.limit)
         )
@@ -168,9 +166,8 @@ class BuildSpeciesSubmission(BaseTask):
             comp_attach=comp_attach,
         )
 
-        out_path = self.output().path
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        preds.to_csv(out_path, index=False)
+        with atomic_write_path(self.output().path) as tmp_path:
+            preds.to_csv(tmp_path, index=False)
 
 
 class MergeSubmission(luigi.Task):
@@ -205,10 +202,8 @@ class MergeSubmission(luigi.Task):
         preds = pd.concat(parts, ignore_index=True)
 
         sample_path = os.path.join(str(self.data_root), "sample_submission.csv")
-        out_path = self.output().path
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
         write_submission(
-            out_path,
+            self.output().path,
             preds,
             sample_submission_path=sample_path if os.path.exists(sample_path) else None,
         )

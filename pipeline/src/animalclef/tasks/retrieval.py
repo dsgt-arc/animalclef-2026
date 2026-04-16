@@ -34,14 +34,13 @@ numpy and unit-tested. ``topk_search_gpu`` needs CUDA (tested only under
 
 from __future__ import annotations
 
-import os
 from typing import List, Set, Tuple
 
 import luigi
 import numpy as np
 import torch
 
-from .base import BaseTask
+from .base import BaseTask, atomic_write_path
 from .features import ExtractGlobalFeatures
 
 
@@ -214,6 +213,8 @@ class TopKRetrieval(BaseTask):
             arrays["tg_idx"] = tg_idx
             arrays["tg_sim"] = tg_sim
 
-        out_path = self.output().path
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        np.savez_compressed(out_path, **arrays)
+        with atomic_write_path(self.output().path) as tmp_path:
+            # np.savez_compressed appends ".npz" when given a string path,
+            # so pass an open file handle to keep the exact tmp path.
+            with open(tmp_path, "wb") as f:
+                np.savez_compressed(f, **arrays)

@@ -34,11 +34,49 @@ a valid signal for "use Luigi parameter defaults only".
 
 from __future__ import annotations
 
+import os
+import uuid
+from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, cast
+from typing import Any, Dict, Iterator, cast
 
 import luigi
 import yaml
+
+
+@contextmanager
+def atomic_write_path(final_path: str) -> Iterator[str]:
+    """Yield a sibling temp path that is renamed to ``final_path`` on success.
+
+    Guarantees: if the body raises, the temp file is removed and
+    ``final_path`` is untouched; if the body completes, the rename is
+    atomic (``os.replace`` on POSIX). The parent directory is created.
+    """
+    final_path = os.fspath(final_path)
+    parent = os.path.dirname(final_path) or "."
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = os.path.join(
+        parent, f".{os.path.basename(final_path)}.{uuid.uuid4().hex}.tmp"
+    )
+    try:
+        yield tmp_path
+    except BaseException:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
+    else:
+        os.replace(tmp_path, final_path)
+
+
+@lru_cache(maxsize=None)
+def _load_yaml_cached(path: str) -> Dict[str, Any]:
+    """Cached YAML load keyed on absolute path."""
+    with open(path) as f:
+        return yaml.safe_load(f) or {}
 
 
 # Species whose train split has labelled identities (used for gallery matching
@@ -92,8 +130,7 @@ class BaseTask(luigi.Task):
         path = cast(str, self.config_path)
         if not path:
             return {}
-        with open(path) as f:
-            raw = yaml.safe_load(f) or {}
+        raw = _load_yaml_cached(os.path.abspath(path))
         defaults = raw.get("defaults", {}) or {}
         overrides = (raw.get("species", {}) or {}).get(str(self.species), {}) or {}
         return {**defaults, **overrides}
