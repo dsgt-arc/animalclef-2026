@@ -43,6 +43,7 @@ Ported from ``users/evan/clef-winner/animalclef-2026-pipeline.py``.
 from __future__ import annotations
 
 import os
+from functools import lru_cache
 from typing import Dict, Optional, Tuple
 
 import numpy as np
@@ -107,11 +108,15 @@ def make_loader(
     return DataLoader(**kwargs)
 
 
+@lru_cache(maxsize=None)
 def load_dataset(data_root: str, *, load_label: bool = True):
     """Load the AnimalCLEF 2026 dataset object from ``data_root``.
 
     Thin wrapper around ``wildlife_datasets.datasets.AnimalCLEF2026`` so
     that tests and notebooks can mock this single boundary.
+
+    The cache is process-local, which helps Luigi single-worker smoke runs
+    avoid reloading the same metadata repeatedly.
     """
     from wildlife_datasets.datasets import AnimalCLEF2026
 
