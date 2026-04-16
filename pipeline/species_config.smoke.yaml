@@ -18,7 +18,7 @@ defaults:
 species:
   LynxID2025:
     model_type: miewid
-    image_size: 512
+    image_size: 384
     retrieval_k_test: 12
     pair_k_test: 6
     retrieval_k_train: 8
@@ -32,8 +32,8 @@ species:
     known_attach_p: 0.94
     known_attach_margin: 0.04
     known_attach_support: 2
-    local_max_side: 384
-    local_max_kp: 1024
+    local_max_side: 256
+    local_max_kp: 512
     max_pos_per_img: 3
     max_neg_per_img: 3
     min_lg_strong_matches: 3
@@ -41,7 +41,7 @@ species:
 
   SalamanderID2025:
     model_type: miewid
-    image_size: 512
+    image_size: 384
     retrieval_k_test: 12
     pair_k_test: 6
     retrieval_k_train: 8
@@ -55,8 +55,8 @@ species:
     known_attach_p: 0.95
     known_attach_margin: 0.04
     known_attach_support: 2
-    local_max_side: 384
-    local_max_kp: 1024
+    local_max_side: 256
+    local_max_kp: 512
     max_pos_per_img: 3
     max_neg_per_img: 3
     min_lg_strong_matches: 3
@@ -87,7 +87,7 @@ species:
 
   TexasHornedLizards:
     model_type: miewid
-    image_size: 512
+    image_size: 384
     retrieval_k_test: 12
     pair_k_test: 6
     retrieval_k_train: 0
@@ -99,8 +99,8 @@ species:
     known_attach_p: 1.0
     known_attach_margin: 1.0
     known_attach_support: 99
-    local_max_side: 384
-    local_max_kp: 1024
+    local_max_side: 256
+    local_max_kp: 512
     max_pos_per_img: 0
     max_neg_per_img: 0
     min_lg_strong_matches: 3
