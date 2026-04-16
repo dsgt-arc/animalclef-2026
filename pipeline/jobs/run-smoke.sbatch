@@ -12,9 +12,9 @@
 # Usage:
 #   sbatch jobs/run-smoke.sbatch <species> [limit]
 #
-# Writes to a separate artifact_root (pipeline-smoke/) so full-dataset
-# artifacts at pipeline/ are not affected and stale smoke artifacts can be
-# wiped freely.
+# Writes to a fresh, per-job artifact_root under node-local TMPDIR so every
+# run is a real Luigi end-to-end execution. The run root is cleaned up on
+# exit unless ARTIFACTS_DIR is explicitly overridden.
 
 set -eu
 
@@ -33,8 +33,19 @@ nvidia-smi
 echo ""
 
 DATA_DIR=$(realpath ~/scratch/animalclef-2026/data/animal-clef-2026)
-ARTIFACTS_DIR="${ARTIFACTS_DIR:-$(realpath -m ~/scratch/animalclef-2026/artifacts/pipeline-smoke)}"
-mkdir -p "$ARTIFACTS_DIR"
+LOCAL_JOB_ROOT="${TMPDIR}/${SLURM_JOB_ID}"
+mkdir -p "$LOCAL_JOB_ROOT"
+
+if [ -n "${ARTIFACTS_DIR:-}" ]; then
+    ARTIFACTS_DIR=$(realpath -m "$ARTIFACTS_DIR")
+else
+    ARTIFACTS_DIR="$(mktemp -d "${LOCAL_JOB_ROOT}/pipeline-smoke-${SPECIES}.XXXXXX")"
+fi
+
+cleanup() {
+    rm -rf "$LOCAL_JOB_ROOT"
+}
+trap cleanup EXIT INT TERM
 
 export HF_HOME=$(realpath ~/scratch/animalclef-2026/.cache/huggingface)
 export TORCH_HOME=$(realpath ~/scratch/animalclef-2026/.cache/torch)
@@ -59,6 +70,7 @@ echo "Artifacts: $ARTIFACTS_DIR"
 echo "HF cache:  $HF_HOME"
 echo "UV cache:  $UV_CACHE_DIR"
 echo "Venv:      $UV_PROJECT_ENVIRONMENT"
+echo "Cleanup:   local job root is removed on exit"
 echo ""
 
 echo "Installing venv onto local NVMe from cached wheels..."
@@ -80,12 +92,11 @@ echo "=== Complete: $SPECIES (smoke, limit=$LIMIT) ==="
 date
 
 echo ""
-echo "Outputs:"
-ls -lhR "$ARTIFACTS_DIR/$SPECIES/" 2>/dev/null || echo "  (no artifacts found)"
-echo ""
 if [ -f "$ARTIFACTS_DIR/$SPECIES/submission/species_submission.csv" ]; then
     echo "=== species_submission.csv (head) ==="
     head -20 "$ARTIFACTS_DIR/$SPECIES/submission/species_submission.csv"
     echo "..."
     wc -l "$ARTIFACTS_DIR/$SPECIES/submission/species_submission.csv"
+else
+    echo "No submission CSV was produced."
 fi
