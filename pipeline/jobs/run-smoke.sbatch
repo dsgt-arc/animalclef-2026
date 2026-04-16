@@ -33,6 +33,7 @@ nvidia-smi
 echo ""
 
 DATA_DIR=$(realpath ~/scratch/animalclef-2026/data/animal-clef-2026)
+CONFIG_PATH="${CONFIG_PATH:-$(realpath species_config.smoke.yaml)}"
 LOCAL_JOB_ROOT="${TMPDIR}/${SLURM_JOB_ID}"
 mkdir -p "$LOCAL_JOB_ROOT"
 
@@ -66,6 +67,7 @@ module load cuda/12.6.1
 echo "Species:   $SPECIES"
 echo "Limit:     $LIMIT"
 echo "Data dir:  $DATA_DIR"
+echo "Config:    $CONFIG_PATH"
 echo "Artifacts: $ARTIFACTS_DIR"
 echo "HF cache:  $HF_HOME"
 echo "UV cache:  $UV_CACHE_DIR"
@@ -84,6 +86,7 @@ echo "=== Running smoke pipeline: $SPECIES (limit=$LIMIT) ==="
 uv run animalclef species "$SPECIES" \
     --data-root "$DATA_DIR" \
     --artifact-root "$ARTIFACTS_DIR" \
+    --config "$CONFIG_PATH" \
     --workers 1 \
     --limit "$LIMIT"
 
