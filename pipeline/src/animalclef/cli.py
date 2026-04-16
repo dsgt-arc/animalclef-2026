@@ -64,6 +64,10 @@ def species(
     workers: int = typer.Option(
         4, help="Parallel Luigi workers; GPU tasks serialise via resources lock"
     ),
+    limit: int = typer.Option(
+        0,
+        help="Smoke-test: keep first N rows per species/split (0 = all rows)",
+    ),
 ):
     """Run the full per-species pipeline (extract -> retrieve -> match -> score -> cluster -> submit)."""
     from .species.base import get_species_task
@@ -75,6 +79,7 @@ def species(
         artifact_root=str(artifact_root),
         config_path=str(config),
         cfg=cfg,
+        limit=int(limit),
     )
     _build(task, workers)
 
@@ -87,6 +92,10 @@ def merge(
     ),
     config: Path = typer.Option(_DEFAULT_CONFIG, help="Species config YAML"),
     workers: int = typer.Option(4, help="Parallel Luigi workers"),
+    limit: int = typer.Option(
+        0,
+        help="Smoke-test: keep first N rows per species/split (0 = all rows)",
+    ),
 ):
     """Merge all per-species submissions into a single submission.csv."""
     from .tasks.submission import MergeSubmission
@@ -95,6 +104,7 @@ def merge(
         data_root=str(data_root),
         artifact_root=str(artifact_root),
         config_path=str(config),
+        limit=int(limit),
     )
     _build(task, workers)
 

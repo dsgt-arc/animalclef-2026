@@ -6,15 +6,17 @@ tests; the Luigi ``FitPairModel`` / ``ScorePairs`` tasks are Phase B stubs.
 
 from __future__ import annotations
 
+import os
 from typing import Any, Dict, List, Optional, Tuple
 
+import luigi
 import numpy as np
 import pandas as pd
 from sklearn.isotonic import IsotonicRegression
 from sklearn.model_selection import train_test_split
 
 
-from .base import BaseTask
+from .base import BaseTask, SPECIES_WITH_TRAIN
 
 
 SEED = 42
@@ -230,39 +232,235 @@ def predict_pair_prob(
 # ---------------------------------------------------------------------------
 
 
-class FitPairModel(BaseTask):
-    """Train pooled pair model + per-species calibrators.
+class FitPairModel(luigi.Task):
+    """Global: train one pooled pair model + per-species isotonic calibrators.
 
-    Phase B: collects labeled train pairs across all species with training
-    data, calls ``fit_pair_model_with_species_calibration``, and writes
-    ``calibration/pair_model.pkl`` + ``calibration/iso_map.pkl``.
+    Collects labeled train pairs across every species that has a labeled train
+    split (see :data:`SPECIES_WITH_TRAIN`), mines positive + negative pairs
+    from train-train kNN, runs local matching on each, trains pooled LightGBM,
+    and fits per-species isotonic calibrators.
+
+    Writes ``{artifact_root}/pair_model/{pair_model.pkl,iso_map.pkl}``.
+    ``iso_map.pkl`` contains ``{"global": iso, "species": {name: iso},
+    "feature_cols": [...]}``.
     """
 
+    data_root = luigi.Parameter()
+    artifact_root = luigi.Parameter(default="artifacts")
+    config_path = luigi.Parameter(default="")
+    limit = luigi.IntParameter(default=0)
+
+    resources = {"gpu": 1}
+
+    def requires(self):
+        from .features import ExtractGlobalFeatures
+
+        cfg_loader = self._load_species_cfgs()
+        reqs = {}
+        for sp in SPECIES_WITH_TRAIN:
+            cfg = cfg_loader.get(sp, {})
+            backbone = str(cfg.get("model_type", "miewid"))
+            reqs[sp] = ExtractGlobalFeatures(
+                species=sp,
+                data_root=self.data_root,
+                artifact_root=self.artifact_root,
+                config_path=self.config_path,
+                limit=self.limit,
+                backbone=backbone,
+                split="train",
+            )
+        return reqs
+
     def output(self):
+        base = os.path.join(str(self.artifact_root), "pair_model")
         return {
-            "model": self.output_path("calibration", "pair_model.pkl"),
-            "iso_map": self.output_path("calibration", "iso_map.pkl"),
+            "model": luigi.LocalTarget(os.path.join(base, "pair_model.pkl")),
+            "iso_map": luigi.LocalTarget(os.path.join(base, "iso_map.pkl")),
         }
 
-    def run(self):  # pragma: no cover - Phase B
-        raise NotImplementedError(
-            "FitPairModel.run() will be implemented in Phase B. "
-            "See openspec/changes/promote-pipeline-package/tasks.md section 7."
+    def _load_species_cfgs(self) -> Dict[str, Dict[str, Any]]:
+        if not self.config_path:
+            return {sp: {} for sp in SPECIES_WITH_TRAIN}
+        import yaml
+
+        with open(str(self.config_path)) as f:
+            raw = yaml.safe_load(f) or {}
+        defaults = raw.get("defaults", {}) or {}
+        species_cfgs = raw.get("species", {}) or {}
+        return {
+            sp: {**defaults, **(species_cfgs.get(sp, {}) or {})}
+            for sp in SPECIES_WITH_TRAIN
+        }
+
+    def run(self):
+        import pickle
+
+        import torch
+
+        from ..data import get_species_meta, load_dataset
+        from .matching import LocalFeatureStore
+        from .retrieval import build_neighbor_sets, topk_search_gpu
+
+        cfgs = self._load_species_cfgs()
+        reqs = self.requires()
+        dataset = load_dataset(str(self.data_root))
+        meta = dataset.metadata.copy()
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+        train_pair_dfs: Dict[str, pd.DataFrame] = {}
+
+        for sp in SPECIES_WITH_TRAIN:
+            cfg = cfgs.get(sp, {})
+            train_pair_topk = int(cfg.get("train_pair_topk", 0))
+            if train_pair_topk <= 0:
+                continue
+
+            sp_train = get_species_meta(meta, sp, "train", limit=int(self.limit))
+            if len(sp_train) < 2:
+                continue
+
+            payload = torch.load(reqs[sp].output().path, weights_only=False)
+            train_feats = payload["features"]
+
+            idx, sims = topk_search_gpu(
+                train_feats,
+                train_feats,
+                k=min(train_pair_topk, max(1, len(sp_train) - 1)),
+                exclude_self=True,
+                same_collection=True,
+            )
+            nbrs = build_neighbor_sets(idx)
+
+            # Mine balanced positive/negative pairs per image.
+            max_pos = int(cfg.get("max_pos_per_img", 6))
+            max_neg = int(cfg.get("max_neg_per_img", 6))
+            selected: List[Tuple[int, int, float, int]] = []
+            seen = set()
+            for i, row in enumerate(idx):
+                pos_ct = 0
+                neg_ct = 0
+                for rank, j in enumerate(row):
+                    j = int(j)
+                    if i == j:
+                        continue
+                    a, b = (i, j) if i < j else (j, i)
+                    if (a, b) in seen:
+                        continue
+                    seen.add((a, b))
+                    same = int(
+                        sp_train.iloc[a]["identity"] == sp_train.iloc[b]["identity"]
+                    )
+                    if same and pos_ct < max_pos:
+                        selected.append((a, b, float(sims[i, rank]), rank))
+                        pos_ct += 1
+                    elif (not same) and neg_ct < max_neg:
+                        selected.append((a, b, float(sims[i, rank]), rank))
+                        neg_ct += 1
+
+            if not selected:
+                continue
+
+            store = LocalFeatureStore(
+                root_dir=str(self.data_root),
+                max_side=int(cfg.get("local_max_side", 512)),
+                max_kp=int(cfg.get("local_max_kp", 2048)),
+                active_branches=tuple(
+                    cfg.get(
+                        "active_local_branches",
+                        ["lg_superpoint", "lg_sift", "lg_aliked", "lg_disk"],
+                    )
+                ),
+                device=device,
+            )
+            pair_df = build_pair_df(
+                left_meta=sp_train,
+                right_meta=sp_train,
+                pairs=selected,
+                local_store=store,
+                neighbor_sets=nbrs,
+                symmetric=True,
+                with_label=True,
+            )
+            if len(pair_df):
+                train_pair_dfs[sp] = pair_df
+            del store
+
+        if not train_pair_dfs:
+            raise RuntimeError(
+                "FitPairModel: no labeled train pairs were mined across species; "
+                "cannot train pair model."
+            )
+
+        model, global_iso, species_iso, feature_cols = (
+            fit_pair_model_with_species_calibration(train_pair_dfs)
         )
+
+        out = self.output()
+        os.makedirs(os.path.dirname(out["model"].path), exist_ok=True)
+        with open(out["model"].path, "wb") as f:
+            pickle.dump(model, f)
+        with open(out["iso_map"].path, "wb") as f:
+            pickle.dump(
+                {
+                    "global": global_iso,
+                    "species": species_iso,
+                    "feature_cols": feature_cols,
+                },
+                f,
+            )
 
 
 class ScorePairs(BaseTask):
-    """Score test-test and test-train pairs with the fitted pair model.
+    """Score matched test-test and test-train pairs via the fitted pair model.
 
-    Phase B: will write ``calibration/scored_pairs.parquet`` keyed on
-    ``(i, j, species_collection)``.
+    Loads ``RunLocalMatching`` output (per-species local-feature parquet) and
+    the global ``FitPairModel`` output, applies the species-specific isotonic
+    calibrator, and writes ``calibration/scored_pairs.parquet``.
     """
+
+    def requires(self):
+        from .matching import RunLocalMatching
+
+        return {
+            "pairs": RunLocalMatching(
+                species=self.species,
+                data_root=self.data_root,
+                artifact_root=self.artifact_root,
+                config_path=self.config_path,
+                limit=self.limit,
+            ),
+            "model": FitPairModel(
+                data_root=self.data_root,
+                artifact_root=self.artifact_root,
+                config_path=self.config_path,
+                limit=self.limit,
+            ),
+        }
 
     def output(self):
         return self.output_path("calibration", "scored_pairs.parquet")
 
-    def run(self):  # pragma: no cover - Phase B
-        raise NotImplementedError(
-            "ScorePairs.run() will be implemented in Phase B. "
-            "See openspec/changes/promote-pipeline-package/tasks.md section 7."
-        )
+    def run(self):
+        import pickle
+
+        reqs = self.requires()
+
+        pair_df = pd.read_parquet(reqs["pairs"].output().path)
+        with open(reqs["model"].output()["model"].path, "rb") as f:
+            model = pickle.load(f)
+        with open(reqs["model"].output()["iso_map"].path, "rb") as f:
+            iso_payload = pickle.load(f)
+
+        feature_cols = iso_payload["feature_cols"]
+        species_iso = iso_payload["species"]
+        iso = species_iso.get(str(self.species), iso_payload["global"])
+
+        if len(pair_df) == 0:
+            pair_df["p_same"] = pd.Series(dtype=np.float32)
+            scored = pair_df
+        else:
+            scored = predict_pair_prob(model, iso, pair_df, feature_cols)
+
+        out_path = self.output().path
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        scored.to_parquet(out_path, index=False)

@@ -145,6 +145,7 @@ class TopKRetrieval(BaseTask):
                 data_root=self.data_root,
                 artifact_root=self.artifact_root,
                 config_path=self.config_path,
+                limit=self.limit,
                 backbone=self.backbone,
                 split="test",
             )
@@ -155,6 +156,7 @@ class TopKRetrieval(BaseTask):
                 data_root=self.data_root,
                 artifact_root=self.artifact_root,
                 config_path=self.config_path,
+                limit=self.limit,
                 backbone=self.backbone,
                 split="train",
             )
@@ -163,8 +165,39 @@ class TopKRetrieval(BaseTask):
     def output(self):
         return self.output_path("retrieval", f"knn_{self.backbone}.npz")
 
-    def run(self):  # pragma: no cover - Phase B
-        raise NotImplementedError(
-            "TopKRetrieval.run() will be implemented in Phase B. "
-            "See openspec/changes/promote-pipeline-package/tasks.md section 6."
+    def run(self):
+        import os
+
+        import torch
+
+        reqs = self.requires()
+        test_payload = torch.load(reqs["test_feats"].output().path, weights_only=False)
+        test_feats = test_payload["features"]
+
+        tt_idx, tt_sim = topk_search_gpu(
+            test_feats,
+            test_feats,
+            k=int(self.retrieval_k_test),
+            exclude_self=True,
+            same_collection=True,
         )
+
+        arrays = {"tt_idx": tt_idx, "tt_sim": tt_sim}
+        if "train_feats" in reqs:
+            train_payload = torch.load(
+                reqs["train_feats"].output().path, weights_only=False
+            )
+            train_feats = train_payload["features"]
+            tg_idx, tg_sim = topk_search_gpu(
+                test_feats,
+                train_feats,
+                k=int(self.retrieval_k_train),
+                exclude_self=False,
+                same_collection=False,
+            )
+            arrays["tg_idx"] = tg_idx
+            arrays["tg_sim"] = tg_sim
+
+        out_path = self.output().path
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        np.savez_compressed(out_path, **arrays)

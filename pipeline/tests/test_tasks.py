@@ -61,10 +61,10 @@ class TestOutputPaths:
         assert "SalamanderID2025/retrieval/knn_miewid.npz" in task.output().path
 
     def test_fit_pair_model_outputs(self):
-        task = FitPairModel(species="LynxID2025", **COMMON)
+        task = FitPairModel(data_root="/fake/data", artifact_root="/fake/artifacts")
         outs = task.output()
-        assert "pair_model.pkl" in outs["model"].path
-        assert "iso_map.pkl" in outs["iso_map"].path
+        assert outs["model"].path == "/fake/artifacts/pair_model/pair_model.pkl"
+        assert outs["iso_map"].path == "/fake/artifacts/pair_model/iso_map.pkl"
 
     def test_cluster_species_outputs(self):
         task = ClusterSpecies(species="LynxID2025", **COMMON)

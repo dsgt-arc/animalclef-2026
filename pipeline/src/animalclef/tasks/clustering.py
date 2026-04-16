@@ -217,6 +217,7 @@ class ClusterSpecies(BaseTask):
             data_root=self.data_root,
             artifact_root=self.artifact_root,
             config_path=self.config_path,
+            limit=self.limit,
         )
 
     def output(self):
@@ -225,8 +226,44 @@ class ClusterSpecies(BaseTask):
             "attach": self.output_path("clustering", "comp_attach.json"),
         }
 
-    def run(self):  # pragma: no cover - Phase B
-        raise NotImplementedError(
-            "ClusterSpecies.run() will be implemented in Phase B. "
-            "See openspec/changes/promote-pipeline-package/tasks.md section 8."
+    def run(self):
+        import json
+        import os
+
+        cfg = self.species_cfg()
+        cfg.setdefault("cluster_method", "leiden")
+        cfg.setdefault(
+            "active_local_branches",
+            ["lg_superpoint", "lg_sift", "lg_aliked", "lg_disk"],
         )
+
+        from ..data import get_species_meta, load_dataset
+
+        scored = pd.read_parquet(self.requires().output().path)
+        pair_tt = scored[scored["collection"] == "tt"].reset_index(drop=True)
+        pair_tg = scored[scored["collection"] == "tg"].reset_index(drop=True)
+
+        dataset = load_dataset(str(self.data_root))
+        meta = dataset.metadata.copy()
+        sp_test = get_species_meta(
+            meta, str(self.species), "test", limit=int(self.limit)
+        )
+        sp_train = (
+            get_species_meta(meta, str(self.species), "train", limit=int(self.limit))
+            if self.has_train
+            else pd.DataFrame()
+        )
+
+        comp_labels = cluster_test_pairs(pair_tt, len(sp_test), cfg)
+
+        comp_attach: Dict[int, str] = {}
+        if len(sp_train) and len(pair_tg):
+            comp_attach = attach_components_to_known(
+                comp_labels, pair_tg, sp_train, cfg
+            )
+
+        outs = self.output()
+        os.makedirs(os.path.dirname(outs["labels"].path), exist_ok=True)
+        np.save(outs["labels"].path, comp_labels)
+        with open(outs["attach"].path, "w") as f:
+            json.dump({int(k): str(v) for k, v in comp_attach.items()}, f)

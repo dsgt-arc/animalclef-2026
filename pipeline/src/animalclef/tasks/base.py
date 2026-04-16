@@ -7,7 +7,7 @@ assembled from uniformly-parameterised tasks.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
+from typing import Any, Dict, cast
 
 import luigi
 
@@ -43,6 +43,10 @@ class BaseTask(luigi.Task):
     config_path = luigi.Parameter(
         default="", description="Path to species_config.yaml (blank = package default)"
     )
+    limit = luigi.IntParameter(
+        default=0,
+        description="Smoke-test sample size: keep first N rows per species/split (0 = all)",
+    )
 
     @property
     def has_train(self) -> bool:
@@ -53,3 +57,16 @@ class BaseTask(luigi.Task):
         for part in parts:
             path = path / part
         return luigi.LocalTarget(str(path))
+
+    def species_cfg(self) -> Dict[str, Any]:
+        """Load ``defaults`` merged with ``species.<name>`` overrides from YAML."""
+        import yaml
+
+        path = cast(str, self.config_path)
+        if not path:
+            return {}
+        with open(path) as f:
+            raw = yaml.safe_load(f) or {}
+        defaults = raw.get("defaults", {}) or {}
+        overrides = (raw.get("species", {}) or {}).get(str(self.species), {}) or {}
+        return {**defaults, **overrides}

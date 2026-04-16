@@ -146,6 +146,110 @@ class OfficialLightGlueBranch:
             LightGlue(features=kind, **LIGHTGLUE_MATCHER_CONF).eval().to(device)
         )
 
+    def extract(self, image) -> Dict[str, Any]:
+        import torch
+
+        with torch.inference_mode():
+            try:
+                feats = self.extractor.extract(
+                    image.to(self.device, non_blocking=True), resize=None
+                )
+                feats = detach_cpu_dict(feats)
+                feats["hw"] = tuple(image.shape[-2:])
+                return feats
+            except (ValueError, RuntimeError, IndexError, TypeError):
+                return make_empty_local_feats(image)
+
+    def match_summary(
+        self, feats0: Dict[str, Any], feats1: Dict[str, Any], prefix: str
+    ) -> Dict[str, float]:
+        import torch
+
+        def _zero() -> Dict[str, float]:
+            return {
+                f"{prefix}_n": 0,
+                f"{prefix}_ratio": 0.0,
+                f"{prefix}_mean": 0.0,
+                f"{prefix}_sum": 0.0,
+                f"{prefix}_s05": 0,
+                f"{prefix}_s08": 0,
+            }
+
+        with torch.inference_mode():
+            f0 = squeeze_batch_dict(feats0)
+            f1 = squeeze_batch_dict(feats1)
+
+            nk0 = int(f0["keypoints"].shape[-2]) if "keypoints" in f0 else 0
+            nk1 = int(f1["keypoints"].shape[-2]) if "keypoints" in f1 else 0
+            if nk0 == 0 or nk1 == 0:
+                return _zero()
+
+            try:
+                out = self.matcher(
+                    {
+                        "image0": to_device_dict(feats0, self.device),
+                        "image1": to_device_dict(feats1, self.device),
+                    }
+                )
+                out = squeeze_batch_dict(detach_cpu_dict(out))
+            except (IndexError, RuntimeError, ValueError):
+                return _zero()
+
+            def _to_match_tensor(x):
+                if x is None:
+                    return torch.empty((0, 2), dtype=torch.long)
+                if torch.is_tensor(x):
+                    return x.detach().cpu().long().reshape(-1, 2)
+                if isinstance(x, (list, tuple)):
+                    if len(x) == 0:
+                        return torch.empty((0, 2), dtype=torch.long)
+                    if len(x) == 1 and torch.is_tensor(x[0]):
+                        return x[0].detach().cpu().long().reshape(-1, 2)
+                    return torch.as_tensor(x, dtype=torch.long).reshape(-1, 2)
+                return torch.as_tensor(x, dtype=torch.long).reshape(-1, 2)
+
+            def _to_score_tensor(x, n_matches: int):
+                if x is None:
+                    return torch.ones((n_matches,), dtype=torch.float32)
+                if torch.is_tensor(x):
+                    return x.detach().cpu().float().reshape(-1)
+                if isinstance(x, (list, tuple)):
+                    if len(x) == 0:
+                        return torch.ones((n_matches,), dtype=torch.float32)
+                    if len(x) == 1 and torch.is_tensor(x[0]):
+                        return x[0].detach().cpu().float().reshape(-1)
+                    return torch.as_tensor(x, dtype=torch.float32).reshape(-1)
+                return torch.as_tensor(x, dtype=torch.float32).reshape(-1)
+
+            matches = _to_match_tensor(out.get("matches", None))
+            scores = _to_score_tensor(
+                out.get("scores", out.get("matching_scores", None)),
+                n_matches=matches.shape[0],
+            )
+
+            nm = int(matches.shape[0])
+            if scores.numel() != nm:
+                scores = (
+                    scores[:nm]
+                    if scores.numel() > nm
+                    else torch.ones((nm,), dtype=torch.float32)
+                )
+
+            ratio = float(nm / max(1, min(nk0, nk1)))
+            score_mean = float(scores.mean().item()) if nm > 0 else 0.0
+            score_sum = float(scores.sum().item()) if nm > 0 else 0.0
+            s05 = int((scores >= 0.5).sum().item()) if nm > 0 else 0
+            s08 = int((scores >= 0.8).sum().item()) if nm > 0 else 0
+
+            return {
+                f"{prefix}_n": nm,
+                f"{prefix}_ratio": ratio,
+                f"{prefix}_mean": score_mean,
+                f"{prefix}_sum": score_sum,
+                f"{prefix}_s05": s05,
+                f"{prefix}_s08": s08,
+            }
+
 
 class KorniaSIFTBranch:
     """Kornia SIFT extractor + AdaLAM / FGINN matcher."""
@@ -164,6 +268,69 @@ class KorniaSIFTBranch:
             .eval()
             .to(device)
         )
+
+    def extract(self, image) -> Dict[str, Any]:
+        import kornia as K
+        import torch
+
+        with torch.inference_mode():
+            x = image.unsqueeze(0).to(self.device, non_blocking=True)
+            gray = K.color.rgb_to_grayscale(x)
+            lafs, resp, desc = self.extractor(gray)
+            return {
+                "lafs": lafs.detach().cpu(),
+                "responses": resp.detach().cpu(),
+                "descriptors": desc.detach().cpu(),
+                "hw": tuple(gray.shape[-2:]),
+            }
+
+    def match_summary(
+        self, feats0: Dict[str, Any], feats1: Dict[str, Any], prefix: str, mode: str
+    ) -> Dict[str, float]:
+        import kornia.feature as KF
+        import torch
+
+        with torch.inference_mode():
+            desc0 = feats0["descriptors"][0].to(self.device, non_blocking=True)
+            desc1 = feats1["descriptors"][0].to(self.device, non_blocking=True)
+            lafs0 = feats0["lafs"].to(self.device, non_blocking=True)
+            lafs1 = feats1["lafs"].to(self.device, non_blocking=True)
+
+            if mode == "adalam":
+                dists, idxs = KF.match_adalam(
+                    desc0,
+                    desc1,
+                    lafs0,
+                    lafs1,
+                    hw1=feats0["hw"],
+                    hw2=feats1["hw"],
+                )
+            elif mode == "fginn":
+                dists, idxs = KF.match_fginn(
+                    desc0, desc1, lafs0, lafs1, th=0.95, spatial_th=10.0
+                )
+            else:
+                raise ValueError(mode)
+
+            d = (
+                dists.view(-1).detach().cpu().numpy()
+                if len(dists)
+                else np.array([], dtype=np.float32)
+            )
+            nm = int(idxs.shape[0])
+            nk0 = int(desc0.shape[0])
+            nk1 = int(desc1.shape[0])
+            ratio = float(nm / max(1, min(nk0, nk1)))
+            dmean = float(d.mean()) if nm > 0 else 9.0
+            dmed = float(np.median(d)) if nm > 0 else 9.0
+            inv = float((1.0 / (1e-6 + d)).mean()) if nm > 0 else 0.0
+            return {
+                f"{prefix}_n": nm,
+                f"{prefix}_ratio": ratio,
+                f"{prefix}_dmean": dmean,
+                f"{prefix}_dmed": dmed,
+                f"{prefix}_inv": inv,
+            }
 
 
 class LocalFeatureStore:
@@ -214,42 +381,184 @@ class LocalFeatureStore:
             )
         return self.image_cache[rel_path]
 
-    def summarize_pair(
-        self, path0: str, path1: str
-    ) -> Dict[str, float]:  # pragma: no cover
-        raise NotImplementedError(
-            "LocalFeatureStore.summarize_pair will be wired in Phase B. "
-            "See openspec/changes/promote-pipeline-package/tasks.md section 5."
-        )
+    def _extract(self, rel_path: str, branch: str) -> Dict[str, Any]:
+        image = self.get_image(rel_path)
+        if branch in self.lg_branches:
+            return self.lg_branches[branch].extract(image)
+        if branch in ("k_sift_adalam", "k_sift_fginn"):
+            if self.k_sift is None:
+                raise RuntimeError("Kornia SIFT branch not initialized")
+            return self.k_sift.extract(image)
+        raise ValueError(branch)
+
+    def get(self, rel_path: str, branch: str) -> Dict[str, Any]:
+        key = (rel_path, branch)
+        if key not in self.feature_cache:
+            self.feature_cache[key] = self._extract(rel_path, branch)
+        return self.feature_cache[key]
+
+    def summarize_pair(self, path0: str, path1: str) -> Dict[str, float]:
+        out: Dict[str, float] = {}
+        for name, branch in self.lg_branches.items():
+            f0 = self.get(path0, name)
+            f1 = self.get(path1, name)
+            try:
+                out.update(branch.match_summary(f0, f1, prefix=name))
+            except Exception:
+                out.update(
+                    {
+                        f"{name}_n": 0,
+                        f"{name}_ratio": 0.0,
+                        f"{name}_mean": 0.0,
+                        f"{name}_sum": 0.0,
+                        f"{name}_s05": 0,
+                        f"{name}_s08": 0,
+                    }
+                )
+
+        if self.k_sift is not None:
+            f0s = self.get(path0, "k_sift_adalam")
+            f1s = self.get(path1, "k_sift_adalam")
+            if "k_sift_adalam" in self.active_branches:
+                out.update(
+                    self.k_sift.match_summary(
+                        f0s, f1s, prefix="k_sift_adalam", mode="adalam"
+                    )
+                )
+            if "k_sift_fginn" in self.active_branches:
+                out.update(
+                    self.k_sift.match_summary(
+                        f0s, f1s, prefix="k_sift_fginn", mode="fginn"
+                    )
+                )
+        return out
 
 
 class RunLocalMatching(BaseTask):
     """Run local matching for the shortlist of retrieval candidates.
 
-    Phase B: loads ``TopKRetrieval`` output, builds a ``LocalFeatureStore``
-    with the species' ``active_local_branches``, and emits
-    ``matching/local_scores.parquet``.
+    Writes ``matching/local_scores.parquet`` with a ``collection`` column
+    distinguishing test-test (``tt``) vs test-train (``tg``) pairs.
     """
 
     resources = {"gpu": 1}
 
+    def _cfg(self) -> Dict[str, Any]:
+        cfg = self.species_cfg()
+        cfg.setdefault("model_type", "miewid")
+        cfg.setdefault("retrieval_k_test", 40)
+        cfg.setdefault("retrieval_k_train", 30 if self.has_train else 0)
+        cfg.setdefault("pair_k_test", cfg["retrieval_k_test"])
+        cfg.setdefault("pair_k_train", cfg["retrieval_k_train"])
+        cfg.setdefault("local_max_side", 512)
+        cfg.setdefault("local_max_kp", 2048)
+        cfg.setdefault(
+            "active_local_branches",
+            ["lg_superpoint", "lg_sift", "lg_aliked", "lg_disk"],
+        )
+        return cfg
+
     def requires(self):
         from .retrieval import TopKRetrieval
 
+        cfg = self._cfg()
         return TopKRetrieval(
             species=self.species,
             data_root=self.data_root,
             artifact_root=self.artifact_root,
             config_path=self.config_path,
-            backbone="miewid",  # resolved per-species in Phase B
-            retrieval_k_test=40,
+            limit=self.limit,
+            backbone=str(cfg["model_type"]),
+            retrieval_k_test=int(cfg["retrieval_k_test"]),
+            retrieval_k_train=int(cfg["retrieval_k_train"]) if self.has_train else 0,
         )
 
     def output(self):
         return self.output_path("matching", "local_scores.parquet")
 
-    def run(self):  # pragma: no cover - Phase B
-        raise NotImplementedError(
-            "RunLocalMatching.run() will be implemented in Phase B. "
-            "See openspec/changes/promote-pipeline-package/tasks.md section 5."
+    def run(self):
+        import pandas as pd
+        import torch
+
+        from ..data import get_species_meta, load_dataset
+        from .retrieval import (
+            build_neighbor_sets,
+            directed_pairs,
+            unique_sym_pairs,
         )
+        from .calibration import build_pair_df
+
+        cfg = self._cfg()
+
+        knn = np.load(self.requires().output().path)
+        tt_idx = knn["tt_idx"]
+        tt_sim = knn["tt_sim"]
+        has_tg = "tg_idx" in knn.files
+        tg_idx = knn["tg_idx"] if has_tg else None
+        tg_sim = knn["tg_sim"] if has_tg else None
+
+        dataset = load_dataset(str(self.data_root))
+        meta = dataset.metadata.copy()
+        sp_test = get_species_meta(
+            meta, str(self.species), "test", limit=int(self.limit)
+        )
+        sp_train = (
+            get_species_meta(meta, str(self.species), "train", limit=int(self.limit))
+            if self.has_train
+            else pd.DataFrame()
+        )
+
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        store = LocalFeatureStore(
+            root_dir=str(self.data_root),
+            max_side=int(cfg["local_max_side"]),
+            max_kp=int(cfg["local_max_kp"]),
+            active_branches=tuple(cfg["active_local_branches"]),
+            device=device,
+        )
+
+        # test-test pairs
+        pair_k_test = (
+            min(int(cfg["pair_k_test"]), tt_idx.shape[1]) if tt_idx.ndim == 2 else 0
+        )
+        tt_pairs = (
+            unique_sym_pairs(tt_idx[:, :pair_k_test], tt_sim[:, :pair_k_test])
+            if pair_k_test > 0
+            else []
+        )
+        tt_nbrs = build_neighbor_sets(tt_idx) if pair_k_test > 0 else None
+        pair_tt = build_pair_df(
+            left_meta=sp_test,
+            right_meta=sp_test,
+            pairs=tt_pairs,
+            local_store=store,
+            neighbor_sets=tt_nbrs,
+            symmetric=True,
+            with_label=False,
+        )
+        pair_tt["collection"] = "tt"
+
+        # test-train pairs
+        if has_tg and len(sp_train) and int(cfg["pair_k_train"]) > 0 and tg_idx.size:
+            pair_k_train = min(int(cfg["pair_k_train"]), tg_idx.shape[1])
+            tg_pairs = directed_pairs(
+                tg_idx[:, :pair_k_train], tg_sim[:, :pair_k_train]
+            )
+            pair_tg = build_pair_df(
+                left_meta=sp_test,
+                right_meta=sp_train,
+                pairs=tg_pairs,
+                local_store=store,
+                neighbor_sets=None,
+                symmetric=False,
+                with_label=False,
+            )
+            pair_tg["collection"] = "tg"
+        else:
+            pair_tg = pd.DataFrame()
+
+        combined = pd.concat([pair_tt, pair_tg], ignore_index=True)
+
+        out_path = self.output().path
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        combined.to_parquet(out_path, index=False)

@@ -19,6 +19,7 @@ def get_species_task(
     artifact_root: str,
     config_path: str,
     cfg: Dict[str, Any],
+    limit: int = 0,
 ) -> luigi.Task:
     """Return the terminal Luigi task for a species run.
 
@@ -36,6 +37,7 @@ def get_species_task(
             data_root=data_root,
             artifact_root=artifact_root,
             config_path=config_path,
+            limit=limit,
         )
     if species == "SeaTurtleID2022":
         from .sea_turtle import SeaTurtleBuildSubmission
@@ -45,6 +47,7 @@ def get_species_task(
             data_root=data_root,
             artifact_root=artifact_root,
             config_path=config_path,
+            limit=limit,
         )
 
     return BuildSpeciesSubmission(
@@ -52,4 +55,5 @@ def get_species_task(
         data_root=data_root,
         artifact_root=artifact_root,
         config_path=config_path,
+        limit=limit,
     )

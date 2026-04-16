@@ -87,8 +87,41 @@ class ExtractGlobalFeatures(BaseTask):
     def output(self):
         return self.output_path("features", f"{self.backbone}_{self.split}.pt")
 
-    def run(self):  # pragma: no cover - Phase B
-        raise NotImplementedError(
-            "ExtractGlobalFeatures.run() will be implemented in Phase B. "
-            "See openspec/changes/promote-pipeline-package/tasks.md section 4."
+    def run(self):
+        import os
+
+        import torch
+
+        from ..data import get_species_meta, load_dataset
+        from ..models import get_model
+
+        cfg = self.species_cfg()
+        image_size = int(cfg.get("image_size", 512))
+
+        dataset = load_dataset(str(self.data_root))
+        meta = dataset.metadata.copy()
+        sp_meta = get_species_meta(
+            meta, str(self.species), str(self.split), limit=int(self.limit)
         )
+        if len(sp_meta) == 0:
+            raise RuntimeError(
+                f"No metadata rows for species={self.species} split={self.split}"
+            )
+
+        subset = dataset.get_subset(sp_meta["orig_index"].values)
+        model = get_model(str(self.backbone))
+        feats = extract_global_features(
+            model,
+            subset,
+            str(self.backbone),
+            image_size,
+        )
+
+        out_path = self.output().path
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        payload = {
+            "features": feats,
+            "image_ids": sp_meta["image_id"].astype(str).tolist(),
+            "paths": sp_meta["path"].astype(str).tolist(),
+        }
+        torch.save(payload, out_path)

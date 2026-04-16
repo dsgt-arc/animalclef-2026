@@ -81,17 +81,23 @@ def get_species_meta(
     metadata: pd.DataFrame,
     species: str,
     split: str,
+    limit: int = 0,
 ) -> pd.DataFrame:
     """Filter metadata to one species / split, preserving original indices.
 
     Mirrors Evan's inline ``.reset_index().rename(columns={"index": "orig_index"})``
     pattern so downstream ``get_subset()`` calls can refer back to the full
     dataset indices.
+
+    If ``limit > 0``, keep only the first ``limit`` rows deterministically
+    (used by the ``--limit`` smoke-test CLI flag).
     """
     mask = (metadata["dataset"] == species) & (metadata["split"] == split)
     if split == "train":
         mask = mask & metadata["identity"].notna()
     sub = metadata[mask].copy().reset_index().rename(columns={"index": "orig_index"})
+    if limit and limit > 0:
+        sub = sub.head(int(limit)).copy()
     sub["feat_row"] = np.arange(len(sub))
     return sub
 

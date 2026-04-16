@@ -103,16 +103,46 @@ class BuildSpeciesSubmission(BaseTask):
             data_root=self.data_root,
             artifact_root=self.artifact_root,
             config_path=self.config_path,
+            limit=self.limit,
         )
 
     def output(self):
         return self.output_path("submission", "species_submission.csv")
 
-    def run(self):  # pragma: no cover - Phase B
-        raise NotImplementedError(
-            "BuildSpeciesSubmission.run() will be implemented in Phase B. "
-            "See openspec/changes/promote-pipeline-package/tasks.md section 9."
+    def run(self):
+        import json
+
+        from ..data import get_species_meta, load_dataset
+
+        cluster_task = self.requires()
+        cluster_outs = cluster_task.output()
+        comp_labels = np.load(cluster_outs["labels"].path)
+        with open(cluster_outs["attach"].path) as f:
+            raw_attach = json.load(f)
+        comp_attach = {int(k): str(v) for k, v in raw_attach.items()}
+
+        dataset = load_dataset(str(self.data_root))
+        meta = dataset.metadata.copy()
+        sp_test = get_species_meta(
+            meta, str(self.species), "test", limit=int(self.limit)
         )
+        sp_train = (
+            get_species_meta(meta, str(self.species), "train", limit=int(self.limit))
+            if cluster_task.has_train
+            else pd.DataFrame()
+        )
+
+        preds = make_submission_labels(
+            species=str(self.species),
+            test_meta=sp_test,
+            comp_labels=comp_labels,
+            train_meta=sp_train,
+            comp_attach=comp_attach,
+        )
+
+        out_path = self.output().path
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        preds.to_csv(out_path, index=False)
 
 
 class MergeSubmission(luigi.Task):
@@ -121,6 +151,7 @@ class MergeSubmission(luigi.Task):
     data_root = luigi.Parameter()
     artifact_root = luigi.Parameter(default="artifacts")
     config_path = luigi.Parameter(default="")
+    limit = luigi.IntParameter(default=0)
 
     def requires(self):
         return [
@@ -129,6 +160,7 @@ class MergeSubmission(luigi.Task):
                 data_root=self.data_root,
                 artifact_root=self.artifact_root,
                 config_path=self.config_path,
+                limit=self.limit,
             )
             for sp in ALL_SPECIES
         ]
@@ -138,8 +170,17 @@ class MergeSubmission(luigi.Task):
             os.path.join(str(self.artifact_root), "submission.csv")
         )
 
-    def run(self):  # pragma: no cover - Phase B
-        raise NotImplementedError(
-            "MergeSubmission.run() will be implemented in Phase B. "
-            "See openspec/changes/promote-pipeline-package/tasks.md section 9."
+    def run(self):
+        parts: List[pd.DataFrame] = []
+        for dep in self.requires():
+            parts.append(pd.read_csv(dep.output().path))
+        preds = pd.concat(parts, ignore_index=True)
+
+        sample_path = os.path.join(str(self.data_root), "sample_submission.csv")
+        out_path = self.output().path
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        write_submission(
+            out_path,
+            preds,
+            sample_submission_path=sample_path if os.path.exists(sample_path) else None,
         )
