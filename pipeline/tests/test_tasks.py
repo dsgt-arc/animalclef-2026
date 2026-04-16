@@ -1,0 +1,195 @@
+"""Tests for Luigi task graph wiring and output paths (no GPU)."""
+
+from __future__ import annotations
+
+from animalclef.tasks.base import (
+    ALL_SPECIES,
+    BACKBONE_NAMES,
+    SPECIES_WITH_TRAIN,
+)
+from animalclef.tasks.calibration import FitPairModel, ScorePairs
+from animalclef.tasks.clustering import ClusterSpecies
+from animalclef.tasks.features import ExtractGlobalFeatures
+from animalclef.tasks.matching import RunLocalMatching
+from animalclef.tasks.retrieval import TopKRetrieval
+from animalclef.tasks.submission import BuildSpeciesSubmission, MergeSubmission
+
+
+COMMON = dict(data_root="/fake/data", artifact_root="/fake/artifacts")
+
+
+class TestConstants:
+    def test_all_species_covers_competition(self):
+        assert set(ALL_SPECIES) == {
+            "LynxID2025",
+            "SalamanderID2025",
+            "SeaTurtleID2022",
+            "TexasHornedLizards",
+        }
+
+    def test_species_with_train_excludes_lizards(self):
+        assert "TexasHornedLizards" not in SPECIES_WITH_TRAIN
+
+    def test_backbone_names(self):
+        assert set(BACKBONE_NAMES) == {"miewid", "megadescriptor"}
+
+
+class TestOutputPaths:
+    def test_extract_global_features_path(self):
+        task = ExtractGlobalFeatures(
+            species="LynxID2025", backbone="miewid", split="test", **COMMON
+        )
+        assert "LynxID2025/features/miewid_test.pt" in task.output().path
+
+    def test_extract_global_features_train_path(self):
+        task = ExtractGlobalFeatures(
+            species="SeaTurtleID2022",
+            backbone="megadescriptor",
+            split="train",
+            **COMMON,
+        )
+        assert "SeaTurtleID2022/features/megadescriptor_train.pt" in task.output().path
+
+    def test_topk_retrieval_path(self):
+        task = TopKRetrieval(
+            species="SalamanderID2025",
+            backbone="miewid",
+            retrieval_k_test=60,
+            retrieval_k_train=30,
+            **COMMON,
+        )
+        assert "SalamanderID2025/retrieval/knn_miewid.npz" in task.output().path
+
+    def test_fit_pair_model_outputs(self):
+        task = FitPairModel(species="LynxID2025", **COMMON)
+        outs = task.output()
+        assert "pair_model.pkl" in outs["model"].path
+        assert "iso_map.pkl" in outs["iso_map"].path
+
+    def test_cluster_species_outputs(self):
+        task = ClusterSpecies(species="LynxID2025", **COMMON)
+        outs = task.output()
+        assert "clustering/labels.npy" in outs["labels"].path
+        assert "clustering/comp_attach.json" in outs["attach"].path
+
+    def test_build_species_submission_output(self):
+        task = BuildSpeciesSubmission(species="LynxID2025", **COMMON)
+        assert "submission/species_submission.csv" in task.output().path
+
+    def test_merge_submission_output(self):
+        task = MergeSubmission(data_root="/fake/data", artifact_root="/fake/artifacts")
+        assert task.output().path == "/fake/artifacts/submission.csv"
+
+
+class TestWiring:
+    def test_cluster_species_requires_score_pairs(self):
+        task = ClusterSpecies(species="LynxID2025", **COMMON)
+        req = task.requires()
+        assert isinstance(req, ScorePairs)
+
+    def test_build_species_submission_requires_cluster(self):
+        task = BuildSpeciesSubmission(species="LynxID2025", **COMMON)
+        assert isinstance(task.requires(), ClusterSpecies)
+
+    def test_merge_submission_requires_all_species(self):
+        task = MergeSubmission(data_root="/fake/data", artifact_root="/fake/artifacts")
+        reqs = task.requires()
+        assert len(reqs) == len(ALL_SPECIES)
+        assert {r.species for r in reqs} == set(ALL_SPECIES)
+
+    def test_topk_retrieval_requires_features_for_species_with_train(self):
+        task = TopKRetrieval(
+            species="LynxID2025",
+            backbone="miewid",
+            retrieval_k_test=40,
+            retrieval_k_train=30,
+            **COMMON,
+        )
+        reqs = task.requires()
+        assert "test_feats" in reqs
+        assert "train_feats" in reqs
+
+    def test_topk_retrieval_skips_train_for_lizards(self):
+        task = TopKRetrieval(
+            species="TexasHornedLizards",
+            backbone="miewid",
+            retrieval_k_test=60,
+            retrieval_k_train=0,
+            **COMMON,
+        )
+        reqs = task.requires()
+        assert "test_feats" in reqs
+        assert "train_feats" not in reqs
+
+
+class TestGPUResources:
+    def test_gpu_tasks_reserve_gpu(self):
+        task = ExtractGlobalFeatures(
+            species="LynxID2025", backbone="miewid", split="test", **COMMON
+        )
+        assert task.resources == {"gpu": 1}
+
+    def test_topk_reserves_gpu(self):
+        task = TopKRetrieval(
+            species="LynxID2025",
+            backbone="miewid",
+            retrieval_k_test=40,
+            **COMMON,
+        )
+        assert task.resources == {"gpu": 1}
+
+    def test_run_local_matching_reserves_gpu(self):
+        task = RunLocalMatching(species="LynxID2025", **COMMON)
+        assert task.resources == {"gpu": 1}
+
+    def test_cpu_only_tasks_do_not_reserve_gpu(self):
+        task = ClusterSpecies(species="LynxID2025", **COMMON)
+        # Default luigi.Task has empty resources dict.
+        assert task.resources == {}
+
+
+class TestBaseTask:
+    def test_has_train_true_for_sea_turtle(self):
+        task = ExtractGlobalFeatures(
+            species="SeaTurtleID2022", backbone="megadescriptor", split="test", **COMMON
+        )
+        assert task.has_train is True
+
+    def test_has_train_false_for_lizards(self):
+        task = ExtractGlobalFeatures(
+            species="TexasHornedLizards", backbone="miewid", split="test", **COMMON
+        )
+        assert task.has_train is False
+
+
+class TestSpeciesDispatch:
+    def test_lizards_dispatch_to_lizard_submission(self):
+        from animalclef.species.base import get_species_task
+        from animalclef.species.lizard import LizardBuildSubmission
+
+        task = get_species_task(
+            species="TexasHornedLizards",
+            data_root="/fake/data",
+            artifact_root="/fake/artifacts",
+            config_path="",
+            cfg={},
+        )
+        assert isinstance(task, LizardBuildSubmission)
+
+    def test_lizard_clustering_subclasses_generic(self):
+        from animalclef.species.lizard import LizardClusterSpecies
+
+        task = LizardClusterSpecies(species="TexasHornedLizards", **COMMON)
+        assert isinstance(task, ClusterSpecies)
+
+    def test_generic_species_dispatch(self):
+        from animalclef.species.base import get_species_task
+
+        task = get_species_task(
+            species="SalamanderID2025",
+            data_root="/fake/data",
+            artifact_root="/fake/artifacts",
+            config_path="",
+            cfg={},
+        )
+        assert isinstance(task, BuildSpeciesSubmission)

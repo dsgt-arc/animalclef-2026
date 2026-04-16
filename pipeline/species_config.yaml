@@ -1,0 +1,136 @@
+# Per-species configuration for the AnimalCLEF 2026 pipeline.
+#
+# Values under `defaults:` apply to every species. Values under
+# `species.<name>:` override the defaults for that species. CLI flags
+# (e.g. --tau-core) override both.
+#
+# Parameter glossary:
+#   model_type            Global backbone: miewid | megadescriptor.
+#   image_size            Square input size for global feature extraction.
+#   retrieval_k_test      Top-K neighbours per test image for the graph context.
+#   pair_k_test           Top-K of those that get expensive local matching.
+#   retrieval_k_train     Top-K neighbours into the train gallery (0 disables).
+#   pair_k_train          Top-K train neighbours that get local matching.
+#   train_pair_topk       Candidate neighbours used to mine labeled train pairs.
+#   tau_core              p_same threshold for "definite" same-identity edges.
+#   tau_expand            p_same threshold for "supported" same-identity edges.
+#   min_common_nbrs       Common-neighbour count required for a tau_expand edge.
+#   known_attach_p        p_same required to attach a component to a known ID.
+#   known_attach_margin   Min gap vs. second-best candidate identity.
+#   known_attach_support  Min supporting edges for known-identity attachment.
+#   local_max_side        Longest image side used for local-match extraction.
+#   local_max_kp          Max keypoints per local-feature branch.
+#   max_pos_per_img       Positive pairs mined per train image.
+#   max_neg_per_img       Negative pairs mined per train image.
+#   min_lg_strong_matches LightGlue strong-match floor for tau_expand.
+#   min_k_matches         Kornia-SIFT match floor for tau_expand.
+#   cluster_method        leiden | cc.
+#   leiden_resolution     CPM resolution parameter (higher => more clusters).
+#   leiden_edge_floor     Subtracted from p_same to form Leiden edge weights.
+#   leiden_n_iterations   -1 => run to convergence.
+#   leiden_max_comm_size  0 => unbounded community size.
+#   active_local_branches Which LightGlue / Kornia branches to run.
+
+defaults:
+  cluster_method: leiden
+  leiden_resolution: 0.03
+  leiden_n_iterations: -1
+  leiden_max_comm_size: 0
+  active_local_branches:
+    - lg_superpoint
+    - lg_sift
+    - lg_aliked
+    - lg_disk
+
+species:
+  LynxID2025:
+    model_type: miewid
+    image_size: 512
+    retrieval_k_test: 40
+    pair_k_test: 20
+    retrieval_k_train: 30
+    pair_k_train: 20
+    train_pair_topk: 48
+    tau_core: 0.93
+    tau_expand: 0.88
+    leiden_resolution: 0.02
+    leiden_edge_floor: 0.82
+    min_common_nbrs: 2
+    known_attach_p: 0.94
+    known_attach_margin: 0.04
+    known_attach_support: 2
+    local_max_side: 512
+    local_max_kp: 2048
+    max_pos_per_img: 6
+    max_neg_per_img: 6
+    min_lg_strong_matches: 3
+    min_k_matches: 8
+
+  SalamanderID2025:
+    model_type: miewid
+    image_size: 512
+    retrieval_k_test: 60
+    pair_k_test: 30
+    retrieval_k_train: 30
+    pair_k_train: 30
+    train_pair_topk: 72
+    tau_core: 0.96
+    tau_expand: 0.88
+    leiden_resolution: 0.03
+    leiden_edge_floor: 0.90
+    min_common_nbrs: 3
+    known_attach_p: 0.95
+    known_attach_margin: 0.04
+    known_attach_support: 2
+    local_max_side: 512
+    local_max_kp: 2048
+    max_pos_per_img: 8
+    max_neg_per_img: 8
+    min_lg_strong_matches: 3
+    min_k_matches: 8
+
+  SeaTurtleID2022:
+    model_type: megadescriptor
+    image_size: 384
+    retrieval_k_test: 50
+    pair_k_test: 25
+    retrieval_k_train: 30
+    pair_k_train: 30
+    train_pair_topk: 48
+    tau_core: 0.92
+    tau_expand: 0.85
+    leiden_resolution: 0.02
+    leiden_edge_floor: 0.81
+    min_common_nbrs: 2
+    known_attach_p: 0.93
+    known_attach_margin: 0.04
+    known_attach_support: 2
+    local_max_side: 512
+    local_max_kp: 2048
+    max_pos_per_img: 6
+    max_neg_per_img: 6
+    min_lg_strong_matches: 3
+    min_k_matches: 8
+
+  TexasHornedLizards:
+    model_type: miewid
+    image_size: 512
+    retrieval_k_test: 60
+    pair_k_test: 30
+    retrieval_k_train: 0
+    pair_k_train: 0
+    train_pair_topk: 0
+    tau_core: 0.95
+    tau_expand: 0.90
+    min_common_nbrs: 3
+    # known-identity attach is a no-op for lizards (no train IDs).
+    known_attach_p: 1.0
+    known_attach_margin: 1.0
+    known_attach_support: 99
+    local_max_side: 512
+    local_max_kp: 2048
+    max_pos_per_img: 0
+    max_neg_per_img: 0
+    min_lg_strong_matches: 3
+    min_k_matches: 8
+    cluster_method: cc

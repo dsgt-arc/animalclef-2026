@@ -1,0 +1,232 @@
+"""Leiden / connected-components clustering of scored pair graphs.
+
+Ported from Evan's script. The helpers are pure logic; the Luigi
+``ClusterSpecies`` task depends on ``ScorePairs`` and is a Phase B stub.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, Iterable
+
+import numpy as np
+import pandas as pd
+
+
+from .base import BaseTask
+
+
+SEED = 42
+
+
+class UnionFind:
+    """Standard union-find with path compression + size-based union."""
+
+    def __init__(self, n: int):
+        self.parent = np.arange(n)
+        self.size = np.ones(n, dtype=np.int32)
+
+    def find(self, x: int) -> int:
+        while self.parent[x] != x:
+            self.parent[x] = self.parent[self.parent[x]]
+            x = int(self.parent[x])
+        return x
+
+    def union(self, a: int, b: int) -> None:
+        ra, rb = self.find(a), self.find(b)
+        if ra == rb:
+            return
+        if self.size[ra] < self.size[rb]:
+            ra, rb = rb, ra
+        self.parent[rb] = ra
+        self.size[ra] += self.size[rb]
+
+
+def _edge_keep_mask(pair_df: pd.DataFrame, cfg: Dict[str, Any]) -> np.ndarray:
+    """Return a boolean mask selecting edges to keep for clustering.
+
+    An edge is kept if it's a tau_core edge (``p_same >= tau_core``) OR a
+    supported tau_expand edge (``p_same >= tau_expand`` AND mutual top-K AND
+    enough common neighbours AND enough local-feature support).
+    """
+    if len(pair_df) == 0:
+        return np.zeros((0,), dtype=bool)
+
+    active_branches: Iterable[str] = cfg.get("active_local_branches", ())
+    lg_support_cols = [
+        f"{b}_s08"
+        for b in active_branches
+        if b.startswith("lg_") and f"{b}_s08" in pair_df.columns
+    ]
+    k_support_cols = [
+        f"{b}_n"
+        for b in active_branches
+        if b.startswith("k_") and f"{b}_n" in pair_df.columns
+    ]
+
+    lg_support = (
+        pair_df[lg_support_cols].max(axis=1).to_numpy(np.float32)
+        if lg_support_cols
+        else np.zeros(len(pair_df), dtype=np.float32)
+    )
+    k_support = (
+        pair_df[k_support_cols].max(axis=1).to_numpy(np.float32)
+        if k_support_cols
+        else np.zeros(len(pair_df), dtype=np.float32)
+    )
+
+    core = pair_df["p_same"].to_numpy(np.float32) >= float(cfg["tau_core"])
+    expand = (
+        (pair_df["p_same"].to_numpy(np.float32) >= float(cfg["tau_expand"]))
+        & (pair_df["mutual_topk"].to_numpy(np.int32) == 1)
+        & (pair_df["common_nbrs"].to_numpy(np.int32) >= int(cfg["min_common_nbrs"]))
+        & (
+            (lg_support >= int(cfg["min_lg_strong_matches"]))
+            | (k_support >= int(cfg["min_k_matches"]))
+        )
+    )
+    return core | expand
+
+
+def cluster_test_pairs_cc(
+    pair_df: pd.DataFrame, n_test: int, cfg: Dict[str, Any]
+) -> np.ndarray:
+    """Union-find clustering: one component per connected cluster of kept edges."""
+    if len(pair_df) == 0:
+        return np.arange(n_test, dtype=np.int32)
+
+    uf = UnionFind(n_test)
+    keep = _edge_keep_mask(pair_df, cfg)
+    kept_df = pair_df.loc[keep].sort_values("p_same", ascending=False)
+
+    for r in kept_df.itertuples(index=False):
+        uf.union(int(r.i), int(r.j))
+
+    labels = np.array([uf.find(i) for i in range(n_test)], dtype=np.int32)
+    labels = pd.factorize(labels)[0]
+    return labels
+
+
+def cluster_test_pairs_leiden(
+    pair_df: pd.DataFrame, n_test: int, cfg: Dict[str, Any]
+) -> np.ndarray:
+    """Leiden / CPM community detection over the weighted kept-edge graph."""
+    import igraph as ig
+    import leidenalg as la
+
+    if len(pair_df) == 0:
+        return np.arange(n_test, dtype=np.int32)
+
+    keep = _edge_keep_mask(pair_df, cfg)
+    kept_df = pair_df.loc[
+        keep, ["i", "j", "p_same", "mutual_topk", "common_nbrs"]
+    ].copy()
+    if len(kept_df) == 0:
+        return np.arange(n_test, dtype=np.int32)
+
+    floor = float(cfg.get("leiden_edge_floor", cfg["tau_expand"]))
+    weights = np.clip(kept_df["p_same"].to_numpy(np.float64) - floor, 1e-6, None)
+    weights *= 1.0 + 0.05 * kept_df["mutual_topk"].to_numpy(np.float64)
+    weights *= 1.0 + 0.02 * np.clip(kept_df["common_nbrs"].to_numpy(np.float64), 0, 5)
+
+    edges = [tuple(x) for x in kept_df[["i", "j"]].to_numpy(np.int32).tolist()]
+    graph = ig.Graph(n=n_test, edges=edges, directed=False)
+    graph.es["weight"] = weights.tolist()
+
+    partition = la.find_partition(
+        graph,
+        la.CPMVertexPartition,
+        weights="weight",
+        resolution_parameter=float(cfg.get("leiden_resolution", 0.03)),
+        n_iterations=int(cfg.get("leiden_n_iterations", -1)),
+        max_comm_size=int(cfg.get("leiden_max_comm_size", 0)),
+        seed=SEED,
+    )
+    labels = np.asarray(partition.membership, dtype=np.int32)
+    return pd.factorize(labels)[0].astype(np.int32)
+
+
+def cluster_test_pairs(
+    pair_df: pd.DataFrame, n_test: int, cfg: Dict[str, Any]
+) -> np.ndarray:
+    """Dispatch to ``cluster_test_pairs_leiden`` or ``cluster_test_pairs_cc``."""
+    method = cfg.get("cluster_method", "leiden")
+    if method == "cc":
+        return cluster_test_pairs_cc(pair_df, n_test, cfg)
+    if method == "leiden":
+        return cluster_test_pairs_leiden(pair_df, n_test, cfg)
+    raise ValueError(f"Unknown cluster_method={method}")
+
+
+def attach_components_to_known(
+    comp_labels: np.ndarray,
+    pair_tg: pd.DataFrame,
+    train_meta: pd.DataFrame,
+    cfg: Dict[str, Any],
+) -> Dict[int, str]:
+    """Attach test components to best-supported known training identities.
+
+    Returns a mapping ``component_id -> train_identity`` for every component
+    that meets the (p, margin, support) thresholds.
+    """
+    if len(pair_tg) == 0 or len(train_meta) == 0:
+        return {}
+
+    out = pair_tg.copy()
+    out["component"] = comp_labels[out["i"].values]
+    out["train_identity"] = train_meta.iloc[out["j"].values]["identity"].values
+
+    agg = (
+        out.groupby(["component", "train_identity"])["p_same"]
+        .agg(pmax="max", pmean="mean", support="count")
+        .reset_index()
+    )
+
+    comp_attach: Dict[int, str] = {}
+    for comp, g in agg.groupby("component"):
+        g = g.sort_values(["pmax", "pmean"], ascending=False).reset_index(drop=True)
+        best = g.iloc[0]
+        second = g.iloc[1]["pmax"] if len(g) > 1 else 0.0
+        ok = (
+            best["pmax"] >= cfg["known_attach_p"]
+            and (best["pmax"] - second) >= cfg["known_attach_margin"]
+            and int(best["support"]) >= cfg["known_attach_support"]
+        )
+        if ok:
+            comp_attach[int(comp)] = str(best["train_identity"])
+    return comp_attach
+
+
+# ---------------------------------------------------------------------------
+# Luigi task (Phase B stub).
+# ---------------------------------------------------------------------------
+
+
+class ClusterSpecies(BaseTask):
+    """Cluster a species' test set from scored pairs and attach known IDs.
+
+    Phase B: will load ``ScorePairs`` output, call ``cluster_test_pairs`` +
+    ``attach_components_to_known``, and write ``clustering/labels.npy``
+    plus ``clustering/comp_attach.json``.
+    """
+
+    def requires(self):
+        from .calibration import ScorePairs
+
+        return ScorePairs(
+            species=self.species,
+            data_root=self.data_root,
+            artifact_root=self.artifact_root,
+            config_path=self.config_path,
+        )
+
+    def output(self):
+        return {
+            "labels": self.output_path("clustering", "labels.npy"),
+            "attach": self.output_path("clustering", "comp_attach.json"),
+        }
+
+    def run(self):  # pragma: no cover - Phase B
+        raise NotImplementedError(
+            "ClusterSpecies.run() will be implemented in Phase B. "
+            "See openspec/changes/promote-pipeline-package/tasks.md section 8."
+        )
