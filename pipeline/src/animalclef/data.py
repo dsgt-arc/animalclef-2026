@@ -76,9 +76,21 @@ def make_loader(
 
     ``num_workers`` defaults to ``min(8, os.cpu_count())`` and pin_memory
     defaults to whether CUDA is available.
+
+    For tiny inference subsets (common in smoke runs), spawning a large worker
+    pool is pure overhead. In that case, fall back to 0 workers unless the
+    caller explicitly overrides ``num_workers``.
     """
     if num_workers is None:
-        num_workers = min(8, os.cpu_count() or 4)
+        default_workers = min(8, os.cpu_count() or 4)
+        try:
+            n_items = len(dataset)
+        except TypeError:
+            n_items = None
+        if n_items is not None and n_items <= int(batch_size):
+            num_workers = 0
+        else:
+            num_workers = default_workers
     if pin_memory is None:
         pin_memory = torch.cuda.is_available()
 
