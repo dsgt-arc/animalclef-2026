@@ -1,7 +1,35 @@
-"""Luigi base task, species / backbone constants.
+"""Luigi base task + species / backbone constants.
 
-Parameters common to every stage live here so each species' DAG can be
-assembled from uniformly-parameterised tasks.
+Every task in ``tasks/*.py`` inherits :class:`BaseTask`, which declares the
+five parameters the full DAG is keyed on:
+
+::
+
+    ┌───────────────────────────────────────────────────────────┐
+    │ BaseTask parameters (propagate end-to-end through requires)│
+    ├───────────────────────────────────────────────────────────┤
+    │ species        str   one of ALL_SPECIES                    │
+    │ data_root      str   competition data root                 │
+    │ artifact_root  str   where LocalTargets land               │
+    │ config_path    str   species_config.yaml (may be "")       │
+    │ limit          int   smoke N-row cap (0 = all rows)        │
+    └───────────────────────────────────────────────────────────┘
+
+If you add a subclass that constructs another ``BaseTask`` in ``requires()``,
+forward **all five** parameters — forgetting ``limit`` is the bug that
+turned the 20-sample smoke run into a full-dataset 30-minute timeout (see
+``species/lizard.py`` history).
+
+Output convention
+-----------------
+``self.output_path("stage", "file.ext")`` →
+``{artifact_root}/{species}/stage/file.ext``.
+
+Config lookup
+-------------
+``self.species_cfg()`` loads ``species_config.yaml`` and merges
+``defaults`` with ``species.<name>`` overrides. Empty ``config_path`` is
+a valid signal for "use Luigi parameter defaults only".
 """
 
 from __future__ import annotations
@@ -10,6 +38,7 @@ from pathlib import Path
 from typing import Any, Dict, cast
 
 import luigi
+import yaml
 
 
 # Species whose train split has labelled identities (used for gallery matching
@@ -60,8 +89,6 @@ class BaseTask(luigi.Task):
 
     def species_cfg(self) -> Dict[str, Any]:
         """Load ``defaults`` merged with ``species.<name>`` overrides from YAML."""
-        import yaml
-
         path = cast(str, self.config_path)
         if not path:
             return {}

@@ -1,22 +1,80 @@
 """Pair-model training, per-species isotonic calibration, and pair-df builders.
 
-Ported 1:1 from Evan's script. Pure-logic helpers here are covered by unit
-tests; the Luigi ``FitPairModel`` / ``ScorePairs`` tasks are Phase B stubs.
+Stages 4a (``FitPairModel``, global) and 4b (``ScorePairs``, per-species).
+Turns the raw per-pair match features into a calibrated ``p_same``
+probability the clustering stage can threshold on.
+
+::
+
+    FitPairModel  (once, global)
+      │
+      ├── for sp in SPECIES_WITH_TRAIN:
+      │       ExtractGlobalFeatures(sp, train)
+      │             │
+      │             ▼  topk_search_gpu (train-train)
+      │       mine positive + negative pairs
+      │             │
+      │             ▼  LocalFeatureStore.summarize_pair
+      │       build_pair_df(with_label=True)
+      │
+      ▼
+    fit_pair_model_with_species_calibration
+      │
+      ├── pooled LightGBM (PAIR_MODEL_PARAMS)
+      ├── global IsotonicRegression (pooled calib split)
+      └── per-species IsotonicRegression (species calib split;
+          falls back to global if <2 classes)
+      │
+      ▼
+    {artifact_root}/pair_model/{pair_model.pkl, iso_map.pkl}
+
+
+    ScorePairs  (per species)
+      │
+      ├── RunLocalMatching         ──► matching/pairs.parquet
+      ├── FitPairModel              ──► pair_model.pkl, iso_map.pkl
+      │
+      ▼
+    predict_pair_prob(model, species_iso, pair_df, feature_cols)
+      │
+      ▼
+    {species}/calibration/scored_pairs.parquet
+    (adds ``p_same`` column; consumed by ClusterSpecies)
+
+Feature contract
+----------------
+:func:`get_feature_cols` excludes ``{i, j, label, train_identity,
+component}`` and uses everything else. New pair features (from
+``matching.py`` branches) are picked up automatically as long as they are
+numeric.
+
+Adding a pair feature
+---------------------
+Add it to :func:`build_pair_df` (or the ``LocalFeatureStore.summarize_pair``
+output) and add a unit test in ``tests/test_calibration.py``. Nothing else
+needs wiring.
 """
 
 from __future__ import annotations
 
 import os
+import pickle
 from typing import Any, Dict, List, Optional, Tuple
 
+import lightgbm as lgb
 import luigi
 import numpy as np
 import pandas as pd
+import torch
+import yaml
 from sklearn.isotonic import IsotonicRegression
 from sklearn.model_selection import train_test_split
 
-
+from ..data import get_species_meta, load_dataset
 from .base import BaseTask, SPECIES_WITH_TRAIN
+from .features import ExtractGlobalFeatures
+from .matching import LocalFeatureStore, RunLocalMatching
+from .retrieval import build_neighbor_sets, topk_search_gpu
 
 
 SEED = 42
@@ -153,8 +211,6 @@ def fit_pair_model_with_species_calibration(
     ``species_iso`` falls back to ``global_iso`` for any species whose
     calibration split has <2 label classes.
     """
-    import lightgbm as lgb
-
     available = {
         species: df.fillna(0.0).reset_index(drop=True)
         for species, df in pair_dfs_by_species.items()
@@ -253,8 +309,6 @@ class FitPairModel(luigi.Task):
     resources = {"gpu": 1}
 
     def requires(self):
-        from .features import ExtractGlobalFeatures
-
         cfg_loader = self._load_species_cfgs()
         reqs = {}
         for sp in SPECIES_WITH_TRAIN:
@@ -281,8 +335,6 @@ class FitPairModel(luigi.Task):
     def _load_species_cfgs(self) -> Dict[str, Dict[str, Any]]:
         if not self.config_path:
             return {sp: {} for sp in SPECIES_WITH_TRAIN}
-        import yaml
-
         with open(str(self.config_path)) as f:
             raw = yaml.safe_load(f) or {}
         defaults = raw.get("defaults", {}) or {}
@@ -293,14 +345,6 @@ class FitPairModel(luigi.Task):
         }
 
     def run(self):
-        import pickle
-
-        import torch
-
-        from ..data import get_species_meta, load_dataset
-        from .matching import LocalFeatureStore
-        from .retrieval import build_neighbor_sets, topk_search_gpu
-
         cfgs = self._load_species_cfgs()
         reqs = self.requires()
         dataset = load_dataset(str(self.data_root))
@@ -419,8 +463,6 @@ class ScorePairs(BaseTask):
     """
 
     def requires(self):
-        from .matching import RunLocalMatching
-
         return {
             "pairs": RunLocalMatching(
                 species=self.species,
@@ -441,8 +483,6 @@ class ScorePairs(BaseTask):
         return self.output_path("calibration", "scored_pairs.parquet")
 
     def run(self):
-        import pickle
-
         reqs = self.requires()
 
         pair_df = pd.read_parquet(reqs["pairs"].output().path)

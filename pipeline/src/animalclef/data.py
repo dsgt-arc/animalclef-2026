@@ -1,5 +1,42 @@
 """Dataset loading, DataLoader construction, and metadata split helpers.
 
+Role
+----
+The single boundary between this package and the upstream
+``wildlife_datasets.AnimalCLEF2026`` object. Every task that needs to read
+images or iterate metadata goes through the helpers here; tests mock this
+module to avoid the full 15k-image dataset.
+
+Flow
+----
+::
+
+    data_root ──► load_dataset() ──► AnimalCLEF2026 object
+                                         │
+                                         ▼  .metadata (DataFrame)
+              split_by_species() ◄───────┤
+                                         │
+                                         ▼
+              get_species_meta(meta, species, split, limit)
+                                         │
+                                         ▼
+                   sp_meta ──► dataset.get_subset(orig_index)
+                                         │
+                                         ▼
+                              make_loader(subset, ...)
+                                         │
+                                         ▼
+                    feature-extraction / matching loops
+
+Columns of interest on ``metadata``
+-----------------------------------
+``image_id``, ``identity``, ``path``, ``orientation``, ``dataset``
+(species name), ``split`` (``train``/``test``).
+
+``get_species_meta`` attaches two helper columns that downstream tasks rely
+on: ``orig_index`` (into the full dataset for ``get_subset``) and
+``feat_row`` (into the per-species feature matrix).
+
 Ported from ``users/evan/clef-winner/animalclef-2026-pipeline.py``.
 """
 

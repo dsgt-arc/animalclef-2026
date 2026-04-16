@@ -1,8 +1,48 @@
 """Local matching — LightGlue branches, Kornia SIFT, LocalFeatureStore.
 
-Heavy torch / lightglue / kornia imports happen inside ``__init__`` so the
-module can be imported on CPU-only test machines without those packages
-installed. The Luigi ``RunLocalMatching`` task is a Phase B stub.
+Stage 3 of the DAG. Runs keypoint detection + matching on every candidate
+pair from retrieval and summarises the result into numeric columns the
+pair model can consume.
+
+::
+
+    TopKRetrieval ──► tt_idx/tt_sim, tg_idx/tg_sim
+                                 │
+                                 ▼
+                      RunLocalMatching
+                                 │
+             LocalFeatureStore (image cache)
+                                 │
+           ┌───────────┬─────────┼──────────┬───────────┐
+           ▼           ▼         ▼          ▼           ▼
+     lg_superpoint  lg_sift  lg_aliked  lg_disk     k_sift
+     (LightGlue branches; each produces n_matches,  (Kornia SIFT +
+      inlier count, score bins _s08, etc.)           mutual-NN count)
+           │           │         │          │           │
+           └───────────┴────┬────┴──────────┴───────────┘
+                            ▼
+                 {species}/matching/pairs.parquet
+                 columns: i, j, collection ∈ {tt, tg}, sim_global,
+                          rank_ij, mutual_topk, common_nbrs,
+                          orient_same, orient_missing, lg_*_*, k_*_*
+
+Which branches are active is controlled by
+``species_config.yaml:active_local_branches``.
+
+Adding a branch
+---------------
+1. New ``<Name>Branch`` class following ``OfficialLightGlueBranch``:
+   ``summarize_pair(img_a, img_b) -> Dict[str, float]``.
+2. Register in ``LocalFeatureStore`` initialisation.
+3. Add the branch name to ``active_local_branches`` in the YAML.
+4. Ensure the new columns are numeric (picked up automatically by
+   ``calibration.get_feature_cols``).
+
+CPU safety
+----------
+``kornia`` and ``lightglue`` are only imported inside class ``__init__``
+bodies — they're optional ``gpu`` extras and importing them at module top
+would break CPU-only installs.
 """
 
 from __future__ import annotations
@@ -11,9 +51,18 @@ import os
 from typing import Any, Dict, Iterable, Optional, Tuple
 
 import numpy as np
+import pandas as pd
+import torch
+from PIL import Image, UnidentifiedImageError
 
-
+from ..data import get_species_meta, load_dataset
 from .base import BaseTask
+from .retrieval import (
+    TopKRetrieval,
+    build_neighbor_sets,
+    directed_pairs,
+    unique_sym_pairs,
+)
 
 
 LIGHTGLUE_MATCHER_CONF = dict(
@@ -27,17 +76,11 @@ LIGHTGLUE_MATCHER_CONF = dict(
 
 
 def pil_to_tensor_rgb(img):
-    import torch
-    from PIL import Image  # noqa: F401
-
     arr = np.asarray(img.convert("RGB"), dtype=np.float32) / 255.0
     return torch.from_numpy(arr).permute(2, 0, 1).contiguous()
 
 
 def load_rgb_tensor(path: str, max_side: Optional[int] = None):
-    import torch
-    from PIL import Image, UnidentifiedImageError
-
     try:
         with Image.open(path) as img_in:
             img = img_in.convert("RGB")
@@ -56,8 +99,6 @@ def load_rgb_tensor(path: str, max_side: Optional[int] = None):
 
 
 def squeeze_batch_dict(d: Dict[str, Any]) -> Dict[str, Any]:
-    import torch
-
     out = {}
     for k, v in d.items():
         if torch.is_tensor(v) and v.ndim > 0 and v.shape[0] == 1:
@@ -68,8 +109,6 @@ def squeeze_batch_dict(d: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def to_device_dict(d: Dict[str, Any], device) -> Dict[str, Any]:
-    import torch
-
     out = {}
     for k, v in d.items():
         if torch.is_tensor(v):
@@ -80,8 +119,6 @@ def to_device_dict(d: Dict[str, Any], device) -> Dict[str, Any]:
 
 
 def detach_cpu_dict(d: Dict[str, Any]) -> Dict[str, Any]:
-    import torch
-
     out = {}
     for k, v in d.items():
         if torch.is_tensor(v):
@@ -92,8 +129,6 @@ def detach_cpu_dict(d: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def make_empty_local_feats(image) -> Dict[str, Any]:
-    import torch
-
     return {
         "keypoints": torch.empty((0, 2), dtype=torch.float32),
         "descriptors": torch.empty((0, 0), dtype=torch.float32),
@@ -147,8 +182,6 @@ class OfficialLightGlueBranch:
         )
 
     def extract(self, image) -> Dict[str, Any]:
-        import torch
-
         with torch.inference_mode():
             try:
                 feats = self.extractor.extract(
@@ -163,8 +196,6 @@ class OfficialLightGlueBranch:
     def match_summary(
         self, feats0: Dict[str, Any], feats1: Dict[str, Any], prefix: str
     ) -> Dict[str, float]:
-        import torch
-
         def _zero() -> Dict[str, float]:
             return {
                 f"{prefix}_n": 0,
@@ -271,7 +302,6 @@ class KorniaSIFTBranch:
 
     def extract(self, image) -> Dict[str, Any]:
         import kornia as K
-        import torch
 
         with torch.inference_mode():
             x = image.unsqueeze(0).to(self.device, non_blocking=True)
@@ -288,7 +318,6 @@ class KorniaSIFTBranch:
         self, feats0: Dict[str, Any], feats1: Dict[str, Any], prefix: str, mode: str
     ) -> Dict[str, float]:
         import kornia.feature as KF
-        import torch
 
         with torch.inference_mode():
             desc0 = feats0["descriptors"][0].to(self.device, non_blocking=True)
@@ -459,8 +488,6 @@ class RunLocalMatching(BaseTask):
         return cfg
 
     def requires(self):
-        from .retrieval import TopKRetrieval
-
         cfg = self._cfg()
         return TopKRetrieval(
             species=self.species,
@@ -477,15 +504,6 @@ class RunLocalMatching(BaseTask):
         return self.output_path("matching", "local_scores.parquet")
 
     def run(self):
-        import pandas as pd
-        import torch
-
-        from ..data import get_species_meta, load_dataset
-        from .retrieval import (
-            build_neighbor_sets,
-            directed_pairs,
-            unique_sym_pairs,
-        )
         from .calibration import build_pair_df
 
         cfg = self._cfg()

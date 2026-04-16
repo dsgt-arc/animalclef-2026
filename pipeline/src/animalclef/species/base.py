@@ -1,9 +1,28 @@
 """Per-species task factory.
 
-Each species can override the terminal Luigi task (usually
-``BuildSpeciesSubmission``) or any of its dependencies. The factory
-``get_species_task`` centralises the dispatch so ``cli.py`` stays
-species-agnostic.
+Single registry mapping species name → terminal Luigi task. Keeps
+``cli.py`` species-agnostic and makes it easy to see every override in
+one place.
+
+::
+
+    get_species_task(species, ...)
+                │
+                ▼
+    registry (below):
+        "TexasHornedLizards"  → LizardBuildSubmission     (lizard.py)
+        "LynxID2025"          → LynxBuildSubmission       (lynx.py)
+        "SalamanderID2025"    → SalamanderBuildSubmission (salamander.py)
+        "SeaTurtleID2022"     → SeaTurtleBuildSubmission  (sea_turtle.py)
+        default               → BuildSpeciesSubmission    (tasks/submission.py)
+
+Adding a species
+----------------
+1. Create ``species/<name>.py`` with a ``<Name>BuildSubmission`` subclass
+   of ``BuildSpeciesSubmission``.
+2. Register the class in the registry below.
+3. Add any per-species overrides (preprocessing, custom clustering, etc.)
+   as subclasses of the relevant task and wire them in via ``requires()``.
 """
 
 from __future__ import annotations
@@ -11,6 +30,20 @@ from __future__ import annotations
 from typing import Any, Dict
 
 import luigi
+
+from ..tasks.submission import BuildSpeciesSubmission
+from .lizard import LizardBuildSubmission
+from .lynx import LynxBuildSubmission
+from .salamander import SalamanderBuildSubmission
+from .sea_turtle import SeaTurtleBuildSubmission
+
+
+SPECIES_REGISTRY: Dict[str, type[BuildSpeciesSubmission]] = {
+    "TexasHornedLizards": LizardBuildSubmission,
+    "LynxID2025": LynxBuildSubmission,
+    "SalamanderID2025": SalamanderBuildSubmission,
+    "SeaTurtleID2022": SeaTurtleBuildSubmission,
+}
 
 
 def get_species_task(
@@ -23,34 +56,11 @@ def get_species_task(
 ) -> luigi.Task:
     """Return the terminal Luigi task for a species run.
 
-    Defaults to ``BuildSpeciesSubmission`` (generic). Species-specific
-    subclassing lives in ``species/<name>.py``; register here.
+    Each species has its own module under ``species/``; most are
+    pass-through stubs that will grow species-specific overrides later.
     """
-    from ..tasks.submission import BuildSpeciesSubmission
-
-    # Hook point — species subclasses replace the default via entry in this map.
-    if species == "TexasHornedLizards":
-        from .lizard import LizardBuildSubmission
-
-        return LizardBuildSubmission(
-            species=species,
-            data_root=data_root,
-            artifact_root=artifact_root,
-            config_path=config_path,
-            limit=limit,
-        )
-    if species == "SeaTurtleID2022":
-        from .sea_turtle import SeaTurtleBuildSubmission
-
-        return SeaTurtleBuildSubmission(
-            species=species,
-            data_root=data_root,
-            artifact_root=artifact_root,
-            config_path=config_path,
-            limit=limit,
-        )
-
-    return BuildSpeciesSubmission(
+    task_cls = SPECIES_REGISTRY.get(species, BuildSpeciesSubmission)
+    return task_cls(
         species=species,
         data_root=data_root,
         artifact_root=artifact_root,

@@ -1,5 +1,41 @@
 """Global-feature model registry (MiewID, MegaDescriptor) with instance cache.
 
+Role
+----
+Single place backbones are instantiated. ``get_model`` memoises on
+``model_type`` so re-use across species (e.g. MiewID for both lynx and
+salamander) doesn't reload weights. Cache is **process-local** — Luigi with
+``--workers > 1`` spawns new workers and loses the cache, so the smoke
+template runs with ``--workers 1``.
+
+Structure
+---------
+::
+
+    get_model(model_type, device)
+        │
+        ├──► MiewIDWrapper         (conservationxlabs/miewid-msv3, HF)
+        ├──► MegaDescriptorWrapper (BVRA/MegaDescriptor-L-384, timm+HF)
+        │
+        ▼
+    _MODEL_CACHE[model_type]
+        │
+        ▼
+    returned to tasks/features.py::extract_global_features
+
+    get_global_transform(model_type, image_size)
+        │
+        ▼
+    SquarePad -> Resize -> ToTensor -> Normalize(MODEL_PREPROCESS[type])
+
+Adding a backbone
+-----------------
+1. Add a ``<Name>Wrapper(nn.Module)`` class here.
+2. Register it in :func:`get_model` (branch on ``model_type``).
+3. Add normalisation stats to :data:`MODEL_PREPROCESS`.
+4. Add the string to ``BACKBONE_NAMES`` in ``tasks/base.py``.
+5. Reference the backbone in ``species_config.yaml`` via ``model_type``.
+
 Ported from ``users/evan/clef-winner/animalclef-2026-pipeline.py``.
 """
 

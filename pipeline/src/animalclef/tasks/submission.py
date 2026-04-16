@@ -1,11 +1,43 @@
 """Submission label generation, CSV writer, ARI evaluator.
 
-Pure helpers are covered by unit tests. ``BuildSpeciesSubmission`` and
-``MergeSubmission`` are Phase B stubs.
+Stage 6 (per-species) + stage 7 (global merge). Turns component labels
+into competition-format ``cluster_{species}_{id}`` strings.
+
+::
+
+    ClusterSpecies
+         │
+         ├─► labels.npy                (component id per test image)
+         └─► comp_attach.json          (component_id -> train_identity)
+                     │
+                     ▼
+        BuildSpeciesSubmission
+                     │
+                     ▼
+        make_submission_labels(species, test_meta, labels, train_meta, attach)
+        ─ components attached to a known ID inherit that ID's numeric cid
+        ─ unattached components get a fresh cid starting at len(known_ids)
+        ─ label format: f"cluster_{species}_{cid}"
+                     │
+                     ▼
+        {species}/submission/species_submission.csv
+                     │
+                     ▼
+        MergeSubmission (one task per run; depends on every species)
+                     │
+                     ▼
+        {artifact_root}/submission/submission.csv   ← the file you upload
+
+Evaluation
+----------
+:func:`compute_ari` wraps sklearn's ``adjusted_rand_score``; the
+competition metric is ARI between predicted labels and held-out ground
+truth.
 """
 
 from __future__ import annotations
 
+import json
 import os
 from typing import Any, Dict, Iterable, List
 
@@ -15,7 +47,9 @@ from sklearn.metrics import adjusted_rand_score
 
 import luigi
 
+from ..data import get_species_meta, load_dataset
 from .base import BaseTask, ALL_SPECIES
+from .clustering import ClusterSpecies
 
 
 def make_submission_labels(
@@ -73,7 +107,7 @@ def write_submission(
 
     if sample_submission_path is not None:
         sample = pd.read_csv(sample_submission_path)
-        pred_map = dict(zip(preds["image_id"], preds["cluster"]))
+        pred_map = dict(zip(preds["image_id"], preds["cluster"], strict=True))
         sample["cluster"] = sample["image_id"].map(pred_map).fillna("cluster_error_0")
         sample.to_csv(output_path, index=False)
     else:
@@ -96,8 +130,6 @@ class BuildSpeciesSubmission(BaseTask):
     """Assemble one species' submission frame from its cluster labels."""
 
     def requires(self):
-        from .clustering import ClusterSpecies
-
         return ClusterSpecies(
             species=self.species,
             data_root=self.data_root,
@@ -110,10 +142,6 @@ class BuildSpeciesSubmission(BaseTask):
         return self.output_path("submission", "species_submission.csv")
 
     def run(self):
-        import json
-
-        from ..data import get_species_meta, load_dataset
-
         cluster_task = self.requires()
         cluster_outs = cluster_task.output()
         comp_labels = np.load(cluster_outs["labels"].path)

@@ -1,18 +1,64 @@
 """Leiden / connected-components clustering of scored pair graphs.
 
-Ported from Evan's script. The helpers are pure logic; the Luigi
-``ClusterSpecies`` task depends on ``ScorePairs`` and is a Phase B stub.
+Stage 5 of the DAG. Turns the calibrated ``p_same`` pair graph into
+discovery components, then attaches each component (where possible) to a
+known training identity.
+
+::
+
+    ScorePairs ──► scored_pairs.parquet (columns: i, j, collection, p_same, ...)
+                                │
+                                │    split by ``collection`` column
+                                │
+                  ┌─────────────┴─────────────┐
+                  ▼                           ▼
+              pair_tt (test↔test)        pair_tg (test↔train)
+                  │                           │
+                  ▼                           ▼
+          _edge_keep_mask           attach_components_to_known
+          (tau_core OR supported    (pmax/margin/support thresholds;
+           tau_expand edge)          only for SPECIES_WITH_TRAIN)
+                  │                           │
+                  ▼                           ▼
+            cluster_test_pairs         {component_id -> train_identity}
+            (cc | leiden)                     │
+                  │                           │
+                  ▼                           ▼
+            labels.npy                 comp_attach.json
+                                (both consumed by BuildSpeciesSubmission)
+
+Dispatcher
+----------
+:func:`cluster_test_pairs` routes on ``cfg["cluster_method"]``:
+
+- ``cc`` → :func:`cluster_test_pairs_cc` (union-find on kept edges).
+- ``leiden`` → :func:`cluster_test_pairs_leiden` (CPM partition).
+
+Adding a clustering method
+--------------------------
+Add a ``cluster_test_pairs_<name>`` function and extend the dispatcher.
+
+Discovery-only species
+----------------------
+Species without a train split (``TexasHornedLizards``) overrides this task
+in ``species/lizard.py`` to short-circuit ``attach_components_to_known``
+and emit an empty ``comp_attach``.
 """
 
 from __future__ import annotations
 
+import json
+import os
 from typing import Any, Dict, Iterable
 
+import igraph as ig
+import leidenalg as la
 import numpy as np
 import pandas as pd
 
-
+from ..data import get_species_meta, load_dataset
 from .base import BaseTask
+from .calibration import ScorePairs
 
 
 SEED = 42
@@ -110,9 +156,6 @@ def cluster_test_pairs_leiden(
     pair_df: pd.DataFrame, n_test: int, cfg: Dict[str, Any]
 ) -> np.ndarray:
     """Leiden / CPM community detection over the weighted kept-edge graph."""
-    import igraph as ig
-    import leidenalg as la
-
     if len(pair_df) == 0:
         return np.arange(n_test, dtype=np.int32)
 
@@ -210,8 +253,6 @@ class ClusterSpecies(BaseTask):
     """
 
     def requires(self):
-        from .calibration import ScorePairs
-
         return ScorePairs(
             species=self.species,
             data_root=self.data_root,
@@ -227,17 +268,12 @@ class ClusterSpecies(BaseTask):
         }
 
     def run(self):
-        import json
-        import os
-
         cfg = self.species_cfg()
         cfg.setdefault("cluster_method", "leiden")
         cfg.setdefault(
             "active_local_branches",
             ["lg_superpoint", "lg_sift", "lg_aliked", "lg_disk"],
         )
-
-        from ..data import get_species_meta, load_dataset
 
         scored = pd.read_parquet(self.requires().output().path)
         pair_tt = scored[scored["collection"] == "tt"].reset_index(drop=True)

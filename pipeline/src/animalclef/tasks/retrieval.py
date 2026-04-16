@@ -1,19 +1,48 @@
 """GPU top-K retrieval and symmetric / directed pair enumeration.
 
-Pure helpers (``build_neighbor_sets``, ``unique_sym_pairs``, ``directed_pairs``)
-are CPU-only and covered by unit tests. ``topk_search_gpu`` needs CUDA and is
-exercised only under ``pytest -m gpu``. The Luigi ``TopKRetrieval`` task is a
-Phase B stub.
+Stage 2 of the DAG. Turns per-image global embeddings into per-pair
+candidate lists for both the test-test (discovery) and test-train (gallery
+lookup) collections.
+
+::
+
+    ExtractGlobalFeatures(test)  ──┐
+                                   ├──► TopKRetrieval(backbone)
+    ExtractGlobalFeatures(train) ──┘           │
+                       (if has_train)          │
+                                               ▼
+                                  {species}/retrieval/knn_{backbone}.npz
+                                   arrays: tt_idx, tt_sim, [tg_idx, tg_sim]
+                                               │
+                                               ▼
+                                     matching.RunLocalMatching
+
+Collections
+-----------
+- ``tt`` = test-test (symmetric; ``unique_sym_pairs``; used to find
+  discovery components).
+- ``tg`` = test-gallery (asymmetric; ``directed_pairs``; used to attach
+  discovery components to known training identities in
+  ``clustering.attach_components_to_known``).
+
+CPU vs GPU
+----------
+``build_neighbor_sets``, ``unique_sym_pairs``, ``directed_pairs`` are pure
+numpy and unit-tested. ``topk_search_gpu`` needs CUDA (tested only under
+``pytest -m gpu``).
 """
 
 from __future__ import annotations
 
+import os
 from typing import List, Set, Tuple
 
-import numpy as np
 import luigi
+import numpy as np
+import torch
 
 from .base import BaseTask
+from .features import ExtractGlobalFeatures
 
 
 def build_neighbor_sets(knn_idx: np.ndarray) -> List[Set[int]]:
@@ -69,13 +98,7 @@ def topk_search_gpu(
     chunk_size: int = 4096,
     device=None,
 ):
-    """GPU cosine top-K search (torch.matmul + torch.topk in chunks).
-
-    Imported locally so CPU-only test machines don't need CUDA to import the
-    module.
-    """
-    import torch
-
+    """GPU cosine top-K search (torch.matmul + torch.topk in chunks)."""
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -136,9 +159,6 @@ class TopKRetrieval(BaseTask):
     resources = {"gpu": 1}
 
     def requires(self):
-        # Wired up in Phase B.
-        from .features import ExtractGlobalFeatures
-
         reqs = {
             "test_feats": ExtractGlobalFeatures(
                 species=self.species,
@@ -166,10 +186,6 @@ class TopKRetrieval(BaseTask):
         return self.output_path("retrieval", f"knn_{self.backbone}.npz")
 
     def run(self):
-        import os
-
-        import torch
-
         reqs = self.requires()
         test_payload = torch.load(reqs["test_feats"].output().path, weights_only=False)
         test_feats = test_payload["features"]

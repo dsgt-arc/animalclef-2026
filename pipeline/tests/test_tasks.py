@@ -182,11 +182,37 @@ class TestSpeciesDispatch:
         task = LizardClusterSpecies(species="TexasHornedLizards", **COMMON)
         assert isinstance(task, ClusterSpecies)
 
-    def test_generic_species_dispatch(self):
+    def test_salamander_dispatch(self):
         from animalclef.species.base import get_species_task
+        from animalclef.species.salamander import SalamanderBuildSubmission
 
         task = get_species_task(
             species="SalamanderID2025",
+            data_root="/fake/data",
+            artifact_root="/fake/artifacts",
+            config_path="",
+            cfg={},
+        )
+        assert isinstance(task, SalamanderBuildSubmission)
+
+    def test_lynx_dispatch(self):
+        from animalclef.species.base import get_species_task
+        from animalclef.species.lynx import LynxBuildSubmission
+
+        task = get_species_task(
+            species="LynxID2025",
+            data_root="/fake/data",
+            artifact_root="/fake/artifacts",
+            config_path="",
+            cfg={},
+        )
+        assert isinstance(task, LynxBuildSubmission)
+
+    def test_unknown_species_dispatch(self):
+        from animalclef.species.base import get_species_task
+
+        task = get_species_task(
+            species="UnknownSpecies",
             data_root="/fake/data",
             artifact_root="/fake/artifacts",
             config_path="",

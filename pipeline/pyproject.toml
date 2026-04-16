@@ -50,3 +50,10 @@ addopts = "-v --tb=short -m 'not gpu'"
 markers = [
     "gpu: requires a CUDA device; skipped by default (run with `pytest -m gpu`)",
 ]
+
+[tool.ruff.lint]
+extend-select = ["B"]
+
+[tool.ruff.lint.flake8-bugbear]
+# Typer uses function-call defaults idiomatically; exempt them from B008.
+extend-immutable-calls = ["typer.Argument", "typer.Option"]

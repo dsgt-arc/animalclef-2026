@@ -1,12 +1,32 @@
 """Typer CLI for the AnimalCLEF 2026 pipeline.
 
-Subcommands:
-    animalclef species <name>   Run the full per-species DAG.
-    animalclef merge             Concatenate per-species submissions.
+Subcommands
+-----------
+::
 
-Luigi skips tasks whose outputs already exist, so re-running after deleting a
-single stage's artefact only re-runs that stage. See ``pipeline/README.md``
-for the restart recipe.
+    animalclef species <name> --data-root ... [--limit N]   Per-species DAG
+    animalclef merge         --data-root ...                Merge CSVs
+
+Dispatch
+--------
+::
+
+    cli.species  ──►  species.base.get_species_task(name)  ──►  Luigi DAG
+                                    │
+                                    ▼
+           registry:  LynxID2025 / SalamanderID2025 / SeaTurtleID2022 / ...
+                      (falls back to generic BuildSpeciesSubmission)
+
+Luigi's output-as-cache model means deleting a single stage's artefact
+directory and rerunning the same CLI replays only that stage and anything
+downstream; everything else stays cached. See ``pipeline/README.md`` for
+restart recipes and the per-stage artefact path table.
+
+Start method
+------------
+``multiprocessing.set_start_method("spawn")`` is set at import time so Luigi
+workers don't inherit a forked CUDA context (which would crash on first GPU
+touch). This MUST happen before any ``import torch`` that touches CUDA.
 """
 
 from __future__ import annotations

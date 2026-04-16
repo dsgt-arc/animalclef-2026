@@ -119,7 +119,7 @@ The default `pytest` config skips tests marked `@pytest.mark.gpu`.
 
 | Goal | File | Pattern |
 |---|---|---|
-| **New species** | `src/animalclef/species/<name>.py` | Subclass the task(s) you want to override; register in `species/base.py::get_species_task`. `species/lizard.py` is the minimal template. |
+| **New species** | `src/animalclef/species/<name>.py` | Subclass the task(s) you want to override and add an entry to the `registry` dict in `species/base.py::get_species_task`. `species/lizard.py` is the minimal override template; `species/sea_turtle.py` is the pass-through stub template. |
 | **New global backbone** | `src/animalclef/models.py` | Add a `<Name>Wrapper` nn.Module, extend `get_model()`'s `if/elif` chain, add preprocessing stats to `MODEL_PREPROCESS`, append to `BACKBONE_NAMES` in `tasks/base.py`. |
 | **New local-match branch** | `src/animalclef/tasks/matching.py` | Subclass the pattern used by `OfficialLightGlueBranch`; add its identifier to `active_local_branches` in `species_config.yaml`. |
 | **New clustering method** | `src/animalclef/tasks/clustering.py` | Add a `cluster_test_pairs_<method>()` function; register in `cluster_test_pairs()` dispatcher. |

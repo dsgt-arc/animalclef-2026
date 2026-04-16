@@ -1,13 +1,42 @@
 """TexasHornedLizards override: discovery-only, no known-identity attach.
 
-Lizards have no train set, so ``attach_components_to_known`` is a no-op and
-should be skipped. This override reuses every other stage but replaces the
-clustering + submission tasks with lizard-specific subclasses.
+Lizards have no train set, so ``attach_components_to_known`` is
+unreachable. This module replaces only the clustering + submission leaves
+of the DAG; every upstream stage (features / retrieval / matching / pair
+model / score) runs unchanged.
+
+::
+
+    ExtractGlobalFeatures  ──► TopKRetrieval  ──► RunLocalMatching
+                                                        │
+                                                        ▼
+                                                   ScorePairs
+                                                        │
+                                                        ▼
+                                            LizardClusterSpecies
+                                            (skip attach_components_to_known;
+                                             write empty comp_attach.json)
+                                                        │
+                                                        ▼
+                                            LizardBuildSubmission
+                                            (points requires() at
+                                             LizardClusterSpecies)
+
+Note: ``requires()`` MUST forward every ``BaseTask`` parameter including
+``limit``. Forgetting ``limit`` here once caused a 20-sample smoke run to
+explode into a 30-minute full-dataset timeout.
 """
 
 from __future__ import annotations
 
-from ..tasks.clustering import ClusterSpecies
+import json
+import os
+
+import numpy as np
+import pandas as pd
+
+from ..data import get_species_meta, load_dataset
+from ..tasks.clustering import ClusterSpecies, cluster_test_pairs
 from ..tasks.submission import BuildSpeciesSubmission
 
 
@@ -20,15 +49,6 @@ class LizardClusterSpecies(ClusterSpecies):
     """
 
     def run(self):
-        import json
-        import os
-
-        import numpy as np
-        import pandas as pd
-
-        from ..data import get_species_meta, load_dataset
-        from ..tasks.clustering import cluster_test_pairs
-
         cfg = self.species_cfg()
         cfg.setdefault("cluster_method", "cc")
         cfg.setdefault(

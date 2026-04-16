@@ -1,16 +1,47 @@
 """Global feature extraction — Luigi task + extraction loop.
 
-``extract_global_features`` is the AMP-enabled per-backbone extraction loop
-(CUDA-required). The Luigi task is a Phase B stub that will wire up caching
-and the config-driven backbone choice.
+Stage 1 of the DAG. Produces one tensor of L2-normalised global embeddings
+per ``(species, backbone, split)`` triple.
+
+::
+
+    (data_root, species, split, backbone) ──► ExtractGlobalFeatures
+                                                    │
+                                                    ├──► load_dataset()      (data.py)
+                                                    ├──► get_species_meta()  (data.py)
+                                                    ├──► get_model(backbone) (models.py, cached)
+                                                    ├──► get_global_transform
+                                                    ▼
+                                          extract_global_features()
+                                                    │  (AMP + bf16/fp16,
+                                                    │   horizontal-flip TTA,
+                                                    │   L2 normalise)
+                                                    ▼
+                                    {artifact_root}/{species}/features/
+                                        {backbone}_{split}.pt
+                                    payload = {"features", "image_ids", "paths"}
+
+Downstream consumers
+--------------------
+- ``retrieval.TopKRetrieval`` (per-species, both test/train splits).
+- ``calibration.FitPairModel`` (global, train split only, every
+  ``SPECIES_WITH_TRAIN``).
+
+Requires CUDA at runtime for the actual extraction loop, but the module
+imports cleanly on CPU-only machines.
 """
 
 from __future__ import annotations
 
+import os
 from typing import List
 
 import luigi
+import torch
+from tqdm.auto import tqdm
 
+from ..data import get_species_meta, load_dataset, make_loader
+from ..models import get_global_transform, get_model
 from .base import BaseTask
 
 
@@ -24,16 +55,7 @@ def extract_global_features(
     use_channels_last: bool = True,
     amp_enabled: bool = True,
 ):
-    """AMP + channels-last + pinned-memory feature extraction loop.
-
-    Imported inline so the module can be loaded on CPU-only test machines.
-    """
-    import torch
-    from tqdm.auto import tqdm
-
-    from ..data import make_loader
-    from ..models import get_global_transform
-
+    """AMP + channels-last + pinned-memory feature extraction loop."""
     device = next(model.parameters()).device
     pin_memory = device.type == "cuda"
 
@@ -88,13 +110,6 @@ class ExtractGlobalFeatures(BaseTask):
         return self.output_path("features", f"{self.backbone}_{self.split}.pt")
 
     def run(self):
-        import os
-
-        import torch
-
-        from ..data import get_species_meta, load_dataset
-        from ..models import get_model
-
         cfg = self.species_cfg()
         image_size = int(cfg.get("image_size", 512))
 
