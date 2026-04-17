@@ -32,6 +32,7 @@ from __future__ import annotations
 import pandas as pd
 
 from ..data import get_species_meta, load_dataset
+from ..timing import timed_event
 from ..tasks.clustering import (
     ClusterSpecies,
     cluster_test_pairs,
@@ -64,7 +65,14 @@ class LizardClusterSpecies(ClusterSpecies):
             dataset.metadata, str(self.species), "test", limit=int(self.limit)
         )
 
-        comp_labels = cluster_test_pairs(pair_tt, len(sp_test), cfg)
+        with timed_event(
+            "cluster_test_pairs",
+            species=str(self.species),
+            n_test=int(len(sp_test)),
+            n_edges=int(len(pair_tt)),
+            cluster_method=str(cfg.get("cluster_method", "cc")),
+        ):
+            comp_labels = cluster_test_pairs(pair_tt, len(sp_test), cfg)
 
         outs = self.output()
         write_labels_and_attach(

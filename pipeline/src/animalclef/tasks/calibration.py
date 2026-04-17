@@ -70,6 +70,7 @@ from sklearn.isotonic import IsotonicRegression
 from sklearn.model_selection import train_test_split
 
 from ..data import get_species_meta, load_dataset
+from ..timing import timed_event
 from .base import BaseTask, SPECIES_WITH_TRAIN, _load_yaml_cached, atomic_write_path
 from .features import ExtractGlobalFeatures
 from .matching import LocalFeatureStore, RunLocalMatching
@@ -364,13 +365,19 @@ class FitPairModel(luigi.Task):
             payload = torch.load(reqs[sp].output().path, weights_only=False)
             train_feats = payload["features"]
 
-            idx, sims = topk_search_gpu(
-                train_feats,
-                train_feats,
-                k=min(train_pair_topk, max(1, len(sp_train) - 1)),
-                exclude_self=True,
-                same_collection=True,
-            )
+            with timed_event(
+                "pair_model_train_retrieval",
+                species=str(sp),
+                n_train=int(len(sp_train)),
+                train_pair_topk=int(train_pair_topk),
+            ):
+                idx, sims = topk_search_gpu(
+                    train_feats,
+                    train_feats,
+                    k=min(train_pair_topk, max(1, len(sp_train) - 1)),
+                    exclude_self=True,
+                    same_collection=True,
+                )
             nbrs = build_neighbor_sets(idx)
 
             # Mine balanced positive/negative pairs per image.
@@ -414,15 +421,20 @@ class FitPairModel(luigi.Task):
                 ),
                 device=device,
             )
-            pair_df = build_pair_df(
-                left_meta=sp_train,
-                right_meta=sp_train,
-                pairs=selected,
-                local_store=store,
-                neighbor_sets=nbrs,
-                symmetric=True,
-                with_label=True,
-            )
+            with timed_event(
+                "pair_model_local_matching",
+                species=str(sp),
+                n_pairs=int(len(selected)),
+            ):
+                pair_df = build_pair_df(
+                    left_meta=sp_train,
+                    right_meta=sp_train,
+                    pairs=selected,
+                    local_store=store,
+                    neighbor_sets=nbrs,
+                    symmetric=True,
+                    with_label=True,
+                )
             if len(pair_df):
                 train_pair_dfs[sp] = pair_df
             del store
@@ -433,9 +445,15 @@ class FitPairModel(luigi.Task):
                 "cannot train pair model."
             )
 
-        model, global_iso, species_iso, feature_cols = (
-            fit_pair_model_with_species_calibration(train_pair_dfs)
-        )
+        with timed_event(
+            "pair_model_fit",
+            species="global",
+            species_count=int(len(train_pair_dfs)),
+            total_pairs=int(sum(len(df) for df in train_pair_dfs.values())),
+        ):
+            model, global_iso, species_iso, feature_cols = (
+                fit_pair_model_with_species_calibration(train_pair_dfs)
+            )
 
         out = self.output()
         with atomic_write_path(out["model"].path) as tmp_path:
@@ -498,7 +516,12 @@ class ScorePairs(BaseTask):
             pair_df["p_same"] = pd.Series(dtype=np.float32)
             scored = pair_df
         else:
-            scored = predict_pair_prob(model, iso, pair_df, feature_cols)
+            with timed_event(
+                "score_pairs",
+                species=str(self.species),
+                n_pairs=int(len(pair_df)),
+            ):
+                scored = predict_pair_prob(model, iso, pair_df, feature_cols)
 
         with atomic_write_path(self.output().path) as tmp_path:
             scored.to_parquet(tmp_path, index=False)

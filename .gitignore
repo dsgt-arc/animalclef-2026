@@ -219,6 +219,8 @@ artifacts/
 # SLURM job logs (ephemeral, per-experiment)
 **/logs/*.out
 **/logs/*.err
+autoresearch.logs/
+autoresearch.dev-profile.summary.json
 
 # NFS lock files
 .nfs*

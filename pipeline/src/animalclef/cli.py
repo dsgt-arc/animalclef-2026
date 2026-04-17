@@ -35,6 +35,8 @@ import multiprocessing
 from pathlib import Path
 from typing import Any, Dict
 
+import json
+
 # Luigi workers inherit the multiprocessing start method. On Linux the default
 # is "fork", which breaks CUDA ("Cannot re-initialize CUDA in forked
 # subprocess"). Setting "spawn" here is a hard requirement and must happen
@@ -127,6 +129,43 @@ def merge(
         limit=int(limit),
     )
     _build(task, workers)
+
+
+@app.command("make-dev-root")
+def make_dev_root_cmd(
+    source_root: Path = typer.Option(..., help="Full competition data root"),
+    output_root: Path = typer.Option(..., help="Derived dev data root to create"),
+    fraction: float = typer.Option(0.10, help="Target fraction of labeled identities"),
+    species_fractions_json: str = typer.Option(
+        "",
+        help="Optional JSON mapping of per-species labeled-identity fractions",
+    ),
+    seed: int = typer.Option(42, help="Deterministic split seed"),
+    known_frac: float = typer.Option(
+        0.60,
+        help="Fraction of selected labeled identities kept as known/gallery identities",
+    ),
+    texas_fraction: float = typer.Option(
+        0.10,
+        help="Fraction of TexasHornedLizards test images to keep",
+    ),
+):
+    """Create a principled dev data root for fast local ARI + runtime benchmarking."""
+    from .devset import make_dev_root
+
+    species_fractions = (
+        json.loads(species_fractions_json) if species_fractions_json else None
+    )
+    manifest = make_dev_root(
+        source_root=source_root,
+        output_root=output_root,
+        fraction=float(fraction),
+        species_fractions=species_fractions,
+        seed=int(seed),
+        known_frac=float(known_frac),
+        texas_fraction=float(texas_fraction),
+    )
+    typer.echo(json.dumps(manifest, indent=2, sort_keys=True))
 
 
 def main() -> None:

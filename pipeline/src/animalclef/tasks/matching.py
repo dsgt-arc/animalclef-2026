@@ -57,6 +57,7 @@ import torch
 from PIL import Image, UnidentifiedImageError
 
 from ..data import get_species_meta, load_dataset
+from ..timing import timed_event
 from .base import BaseTask, atomic_write_path
 from .retrieval import (
     TopKRetrieval,
@@ -134,6 +135,19 @@ def detach_cpu_dict(d: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def maybe_pin_memory_dict(d: Dict[str, Any]) -> Dict[str, Any]:
+    out = {}
+    for k, v in d.items():
+        if torch.is_tensor(v):
+            try:
+                out[k] = v.pin_memory()
+            except RuntimeError:
+                out[k] = v
+        else:
+            out[k] = v
+    return out
+
+
 def make_empty_local_feats(image) -> Dict[str, Any]:
     return {
         "keypoints": torch.empty((0, 2), dtype=torch.float32),
@@ -194,6 +208,8 @@ class OfficialLightGlueBranch:
                     image.to(self.device, non_blocking=True), resize=None
                 )
                 feats = detach_cpu_dict(feats)
+                if self.device.type == "cuda":
+                    feats = maybe_pin_memory_dict(feats)
                 feats["hw"] = tuple(image.shape[-2:])
                 return feats
             except (ValueError, RuntimeError, IndexError, TypeError):
@@ -313,12 +329,15 @@ class KorniaSIFTBranch:
             x = image.unsqueeze(0).to(self.device, non_blocking=True)
             gray = K.color.rgb_to_grayscale(x)
             lafs, resp, desc = self.extractor(gray)
-            return {
+            feats = {
                 "lafs": lafs.detach().cpu(),
                 "responses": resp.detach().cpu(),
                 "descriptors": desc.detach().cpu(),
                 "hw": tuple(gray.shape[-2:]),
             }
+            if self.device.type == "cuda":
+                feats = maybe_pin_memory_dict(feats)
+            return feats
 
     def match_summary(
         self, feats0: Dict[str, Any], feats1: Dict[str, Any], prefix: str, mode: str
@@ -576,15 +595,21 @@ class RunLocalMatching(BaseTask):
             else []
         )
         tt_nbrs = build_neighbor_sets(tt_idx) if pair_k_test > 0 else None
-        pair_tt = build_pair_df(
-            left_meta=sp_test,
-            right_meta=sp_test,
-            pairs=tt_pairs,
-            local_store=store,
-            neighbor_sets=tt_nbrs,
-            symmetric=True,
-            with_label=False,
-        )
+        with timed_event(
+            "local_matching_tt",
+            species=str(self.species),
+            n_pairs=int(len(tt_pairs)),
+            active_branches=",".join(map(str, cfg["active_local_branches"])),
+        ):
+            pair_tt = build_pair_df(
+                left_meta=sp_test,
+                right_meta=sp_test,
+                pairs=tt_pairs,
+                local_store=store,
+                neighbor_sets=tt_nbrs,
+                symmetric=True,
+                with_label=False,
+            )
         pair_tt["collection"] = "tt"
 
         # test-train pairs
@@ -593,15 +618,21 @@ class RunLocalMatching(BaseTask):
             tg_pairs = directed_pairs(
                 tg_idx[:, :pair_k_train], tg_sim[:, :pair_k_train]
             )
-            pair_tg = build_pair_df(
-                left_meta=sp_test,
-                right_meta=sp_train,
-                pairs=tg_pairs,
-                local_store=store,
-                neighbor_sets=None,
-                symmetric=False,
-                with_label=False,
-            )
+            with timed_event(
+                "local_matching_tg",
+                species=str(self.species),
+                n_pairs=int(len(tg_pairs)),
+                active_branches=",".join(map(str, cfg["active_local_branches"])),
+            ):
+                pair_tg = build_pair_df(
+                    left_meta=sp_test,
+                    right_meta=sp_train,
+                    pairs=tg_pairs,
+                    local_store=store,
+                    neighbor_sets=None,
+                    symmetric=False,
+                    with_label=False,
+                )
             pair_tg["collection"] = "tg"
         else:
             pair_tg = pd.DataFrame()
