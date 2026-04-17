@@ -131,6 +131,31 @@ def merge(
     _build(task, workers)
 
 
+@app.command("pair-model")
+def pair_model(
+    data_root: Path = typer.Option(..., help="Competition data root"),
+    artifact_root: Path = typer.Option(
+        Path("artifacts"), help="Artifact output directory"
+    ),
+    config: Path = typer.Option(_DEFAULT_CONFIG, help="Species config YAML"),
+    workers: int = typer.Option(4, help="Parallel Luigi workers"),
+    limit: int = typer.Option(
+        0,
+        help="Smoke-test: keep first N rows per species/split (0 = all rows)",
+    ),
+):
+    """Fit the shared pair model once before per-species production fan-out."""
+    from .tasks.calibration import FitPairModel
+
+    task = FitPairModel(
+        data_root=str(data_root),
+        artifact_root=str(artifact_root),
+        config_path=str(config),
+        limit=int(limit),
+    )
+    _build(task, workers)
+
+
 @app.command("make-dev-root")
 def make_dev_root_cmd(
     source_root: Path = typer.Option(..., help="Full competition data root"),

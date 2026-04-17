@@ -6,29 +6,98 @@
 #SBATCH -t30 -qinferno
 #SBATCH --output=logs/animalclef-%x-%j.out
 
-# Concatenate the four per-species submissions into the final submission.csv.
-# No GPU needed; runs in under a minute once each species' artifacts exist.
+# Concatenate the per-species submissions into the final submission.csv.
 #
-# Usage: sbatch jobs/run-merge.sbatch
+# Usage:
+#   sbatch jobs/run-merge.sbatch
 
-set -eu
+set -euo pipefail
 
-cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
+REPO_ROOT="${SLURM_SUBMIT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"
+PIPELINE_DIR="${REPO_ROOT}/pipeline"
+cd "$PIPELINE_DIR"
 mkdir -p logs
 
-DATA_DIR=$(realpath ~/scratch/animalclef-2026/data/animal-clef-2026)
+DATA_DIR="${DATA_DIR:-$(realpath ~/scratch/animalclef-2026/data/animal-clef-2026)}"
 ARTIFACTS_DIR="${ARTIFACTS_DIR:-$(realpath ~/scratch/animalclef-2026/artifacts/pipeline)}"
+CONFIG_PATH="${CONFIG_PATH:-$(realpath species_config.yaml)}"
+JOB_SUMMARY_DIR="${JOB_SUMMARY_DIR:-${ARTIFACTS_DIR}/job_summaries}"
+mkdir -p "$ARTIFACTS_DIR" "$JOB_SUMMARY_DIR"
 
+LOCAL_JOB_ROOT="${TMPDIR}/${SLURM_JOB_ID}"
+mkdir -p "$LOCAL_JOB_ROOT"
+PROFILE_DIR="${PROFILE_DIR:-$(mktemp -d "${LOCAL_JOB_ROOT}/timing.merge.XXXXXX")}"
+PROFILE_DIR=$(realpath -m "$PROFILE_DIR")
+PROFILE_SUMMARY_PATH="${PROFILE_SUMMARY_PATH:-${JOB_SUMMARY_DIR}/merge.summary.json}"
+mkdir -p "$PROFILE_DIR" "$(dirname "$PROFILE_SUMMARY_PATH")"
+
+cleanup() {
+    rm -rf "$LOCAL_JOB_ROOT"
+}
+trap cleanup EXIT INT TERM
+
+export ANIMALCLEF_TIMING_PATH="${ANIMALCLEF_TIMING_PATH:-${PROFILE_DIR}/timing.jsonl}"
+export UV_CACHE_DIR="${UV_CACHE_DIR:-$(realpath ~/scratch/.cache/uv)}"
 export UV_PROJECT_ENVIRONMENT="${TMPDIR}/${SLURM_JOB_ID}/.venv"
 export UV_LINK_MODE=copy
 
 echo "Merging per-species submissions from $ARTIFACTS_DIR ..."
+echo "Data dir:     $DATA_DIR"
+echo "Config:       $CONFIG_PATH"
+echo "Timing JSONL: $ANIMALCLEF_TIMING_PATH"
+echo "Timing JSON:  $PROFILE_SUMMARY_PATH"
+
 uv sync
 
+START_TS=$(python - <<'PY'
+import time
+print(time.time())
+PY
+)
 uv run animalclef merge \
     --data-root "$DATA_DIR" \
     --artifact-root "$ARTIFACTS_DIR" \
+    --config "$CONFIG_PATH" \
     --workers 2
+END_TS=$(python - <<'PY'
+import time
+print(time.time())
+PY
+)
+WALL_S=$(python - <<PY
+start=float("$START_TS")
+end=float("$END_TS")
+print(f"{end-start:.6f}")
+PY
+)
+
+echo "=== Summarizing merge timing profile ==="
+uv run python - <<PY
+import json
+import os
+from animalclef.timing import summarize_timing
+
+path = r"${ANIMALCLEF_TIMING_PATH}"
+summary = (
+    summarize_timing(path)
+    if os.path.exists(path)
+    else {"total_timed_s": 0.0, "events": [], "species_events": []}
+)
+summary.update(
+    {
+        "job_kind": "merge",
+        "wall_s": float("${WALL_S}"),
+        "config_path": r"${CONFIG_PATH}",
+        "artifact_root": r"${ARTIFACTS_DIR}",
+        "submission_path": r"${ARTIFACTS_DIR}/submission.csv",
+        "slurm_job_id": r"${SLURM_JOB_ID}",
+    }
+)
+with open(r"${PROFILE_SUMMARY_PATH}", "w") as f:
+    json.dump(summary, f, indent=2, sort_keys=True)
+print(json.dumps(summary, indent=2, sort_keys=True))
+print(f"METRIC wall_s={summary['wall_s']:.6f}")
+PY
 
 echo ""
 echo "Final: $ARTIFACTS_DIR/submission.csv"

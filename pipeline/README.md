@@ -47,13 +47,30 @@ cd pipeline
 uv run animalclef species SeaTurtleID2022 \
     --data-root ~/scratch/animalclef-2026/data/animal-clef-2026
 
+# Fit the shared pair model once (useful before production fan-out).
+uv run animalclef pair-model \
+    --data-root ~/scratch/animalclef-2026/data/animal-clef-2026
+
 # After all species have run, merge into the final submission.
 uv run animalclef merge \
     --data-root ~/scratch/animalclef-2026/data/animal-clef-2026
 ```
 
-Config values come from `species_config.yaml`; CLI flags (to be added in
-Phase B as needed) will override them.
+Production sbatch flow:
+
+```bash
+cd pipeline
+bash jobs/submit-production.sh --wait --fresh
+```
+
+That wrapper submits a three-stage SLURM DAG:
+- `run-pair-model.sbatch`
+- one `run-species.sbatch` per species in parallel
+- `run-merge.sbatch`
+
+It also writes per-job timing summaries under `${ARTIFACTS_DIR}/job_summaries/`.
+
+Config values come from `species_config.yaml`; CLI flags override them.
 
 ## Architecture
 
