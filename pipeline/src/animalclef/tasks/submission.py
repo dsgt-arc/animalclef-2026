@@ -48,6 +48,7 @@ from sklearn.metrics import adjusted_rand_score
 import luigi
 
 from ..data import get_species_meta, load_dataset
+from ..timing import timed_event
 from .base import BaseTask, ALL_SPECIES, atomic_write_path
 from .clustering import ClusterSpecies
 
@@ -158,13 +159,19 @@ class BuildSpeciesSubmission(BaseTask):
             else pd.DataFrame()
         )
 
-        preds = make_submission_labels(
+        with timed_event(
+            "build_species_submission",
             species=str(self.species),
-            test_meta=sp_test,
-            comp_labels=comp_labels,
-            train_meta=sp_train,
-            comp_attach=comp_attach,
-        )
+            n_test=int(len(sp_test)),
+            n_train=int(len(sp_train)),
+        ):
+            preds = make_submission_labels(
+                species=str(self.species),
+                test_meta=sp_test,
+                comp_labels=comp_labels,
+                train_meta=sp_train,
+                comp_attach=comp_attach,
+            )
 
         with atomic_write_path(self.output().path) as tmp_path:
             preds.to_csv(tmp_path, index=False)
@@ -202,8 +209,16 @@ class MergeSubmission(luigi.Task):
         preds = pd.concat(parts, ignore_index=True)
 
         sample_path = os.path.join(str(self.data_root), "sample_submission.csv")
-        write_submission(
-            self.output().path,
-            preds,
-            sample_submission_path=sample_path if os.path.exists(sample_path) else None,
-        )
+        with timed_event(
+            "merge_submission",
+            species="global",
+            n_rows=int(len(preds)),
+            species_count=int(len(parts)),
+        ):
+            write_submission(
+                self.output().path,
+                preds,
+                sample_submission_path=sample_path
+                if os.path.exists(sample_path)
+                else None,
+            )

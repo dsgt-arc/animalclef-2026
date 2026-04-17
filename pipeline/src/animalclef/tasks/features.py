@@ -41,6 +41,7 @@ from tqdm.auto import tqdm
 
 from ..data import get_species_meta, load_dataset, make_loader
 from ..models import get_global_transform, get_model
+from ..timing import timed_event
 from .base import BaseTask, atomic_write_path
 
 
@@ -123,12 +124,20 @@ class ExtractGlobalFeatures(BaseTask):
 
         subset = dataset.get_subset(sp_meta["orig_index"].values)
         model = get_model(str(self.backbone))
-        feats = extract_global_features(
-            model,
-            subset,
-            str(self.backbone),
-            image_size,
-        )
+        with timed_event(
+            "extract_global_features",
+            species=str(self.species),
+            split=str(self.split),
+            backbone=str(self.backbone),
+            n_rows=int(len(sp_meta)),
+            image_size=int(image_size),
+        ):
+            feats = extract_global_features(
+                model,
+                subset,
+                str(self.backbone),
+                image_size,
+            )
 
         payload = {
             "features": feats,

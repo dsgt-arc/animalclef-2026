@@ -56,6 +56,7 @@ import numpy as np
 import pandas as pd
 
 from ..data import get_species_meta, load_dataset
+from ..timing import timed_event
 from .base import BaseTask, atomic_write_path
 from .calibration import ScorePairs
 
@@ -309,13 +310,26 @@ class ClusterSpecies(BaseTask):
             else pd.DataFrame()
         )
 
-        comp_labels = cluster_test_pairs(pair_tt, len(sp_test), cfg)
+        with timed_event(
+            "cluster_test_pairs",
+            species=str(self.species),
+            n_test=int(len(sp_test)),
+            n_edges=int(len(pair_tt)),
+            cluster_method=str(cfg.get("cluster_method", "leiden")),
+        ):
+            comp_labels = cluster_test_pairs(pair_tt, len(sp_test), cfg)
 
         comp_attach: Dict[int, str] = {}
         if len(sp_train) and len(pair_tg):
-            comp_attach = attach_components_to_known(
-                comp_labels, pair_tg, sp_train, cfg
-            )
+            with timed_event(
+                "attach_components_to_known",
+                species=str(self.species),
+                n_train=int(len(sp_train)),
+                n_edges=int(len(pair_tg)),
+            ):
+                comp_attach = attach_components_to_known(
+                    comp_labels, pair_tg, sp_train, cfg
+                )
 
         outs = self.output()
         write_labels_and_attach(
