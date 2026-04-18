@@ -1,0 +1,62 @@
+[project]
+name = "animalclef"
+version = "0.1.0"
+description = "Shared AnimalCLEF 2026 pipeline (lifted from Evan's clef-winner baseline)"
+requires-python = ">=3.11"
+dependencies = [
+    "torch<2.7",
+    "torchvision",
+    "timm",
+    "transformers",
+    "wildlife-datasets",
+    "typer",
+    "tqdm",
+    "numpy",
+    "pandas",
+    "scipy",
+    "scikit-learn",
+    "lightgbm",
+    "leidenalg",
+    "python-igraph",
+    "luigi",
+    "pyyaml",
+    "Pillow",
+]
+
+[project.optional-dependencies]
+# Heavy GPU-only deps for local-feature matching (LightGlue + Kornia SIFT).
+# Not needed for CPU unit tests; install with `uv sync --extra gpu`.
+gpu = [
+    "kornia",
+    "lightglue",
+]
+dev = [
+    "pytest",
+]
+
+[project.scripts]
+animalclef = "animalclef.__main__:main"
+
+[tool.uv.sources]
+lightglue = { git = "https://github.com/cvg/LightGlue.git" }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/animalclef"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short -m 'not gpu'"
+markers = [
+    "gpu: requires a CUDA device; skipped by default (run with `pytest -m gpu`)",
+]
+
+[tool.ruff.lint]
+extend-select = ["B"]
+
+[tool.ruff.lint.flake8-bugbear]
+# Typer uses function-call defaults idiomatically; exempt them from B008.
+extend-immutable-calls = ["typer.Argument", "typer.Option"]
