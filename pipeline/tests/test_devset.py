@@ -6,7 +6,7 @@ from animalclef.devset import (
     allocate_group_quota,
     build_dev_metadata,
     build_labeled_species_dev_split,
-    build_texas_dev_split,
+    build_lizard_dev_split,
     identity_size_bucket,
     stratified_identity_sample,
 )
@@ -143,7 +143,7 @@ class TestBuildDevMetadata:
 
     def test_texas_fallback_samples_images(self):
         metadata = synthetic_metadata()
-        texas_rows, summary = build_texas_dev_split(metadata, fraction=0.2, seed=7)
+        texas_rows, summary = build_lizard_dev_split(metadata, fraction=0.2, seed=7)
         assert len(texas_rows) == summary["dev_test_images"]
         assert texas_rows["identity"].isna().all()
         assert (texas_rows["split"] == "test").all()

@@ -98,7 +98,11 @@ def topk_search_gpu(
     chunk_size: int = 4096,
     device=None,
 ):
-    """GPU cosine top-K search (torch.matmul + torch.topk in chunks)."""
+    """GPU cosine top-K search (torch.matmul + torch.topk in chunks).
+
+    Competitive with FAISS at this scale (~15K images) and avoids an extra
+    compiled dependency.
+    """
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -124,6 +128,7 @@ def topk_search_gpu(
     idx_chunks: List[np.ndarray] = []
     sim_chunks: List[np.ndarray] = []
     with torch.inference_mode():
+        # Process in chunks to avoid OOM on the full (n_query x n_gallery) matrix.
         for start in range(0, n_query, chunk_size):
             end = min(n_query, start + chunk_size)
             q = query_feats[start:end].to(

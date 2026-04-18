@@ -50,6 +50,9 @@ import torchvision.transforms as T
 from .data import SquarePad
 
 
+# Normalization stats per backbone.
+# miewid: ImageNet statistics (from conservationxlabs/miewid-msv3 HuggingFace card).
+# megadescriptor: [-1, 1] range (from timm model config for BVRA/MegaDescriptor-L-384).
 MODEL_PREPROCESS: Dict[str, Dict[str, tuple]] = {
     "miewid": {
         "mean": (0.485, 0.456, 0.406),

@@ -1,1 +1,0 @@
-- Add a more representative smoke set entrypoint that runs a tiny known-ID species plus a tiny discovery-only species and then `animalclef merge`, so the smoke benchmark covers attach-to-known and merge semantics without using the full competition-tuned widths.

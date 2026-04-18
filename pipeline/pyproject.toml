@@ -13,6 +13,7 @@ dependencies = [
     "tqdm",
     "numpy",
     "pandas",
+    "scipy",
     "scikit-learn",
     "lightgbm",
     "leidenalg",
@@ -20,7 +21,6 @@ dependencies = [
     "luigi",
     "pyyaml",
     "Pillow",
-    "pytest",
 ]
 
 [project.optional-dependencies]
@@ -29,6 +29,9 @@ dependencies = [
 gpu = [
     "kornia",
     "lightglue",
+]
+dev = [
+    "pytest",
 ]
 
 [project.scripts]

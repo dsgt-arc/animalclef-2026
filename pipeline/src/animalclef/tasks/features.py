@@ -33,6 +33,7 @@ imports cleanly on CPU-only machines.
 
 from __future__ import annotations
 
+import contextlib
 from typing import List
 
 import luigi
@@ -77,12 +78,15 @@ def extract_global_features(
             images = batch[0]
             images = images.to(device, non_blocking=pin_memory)
             if use_channels_last and images.ndim == 4 and device.type == "cuda":
+                # NHWC layout for better GPU conv performance on modern CUDA kernels
                 images = images.contiguous(memory_format=torch.channels_last)
 
-            if amp_enabled and device.type == "cuda":
-                with torch.autocast(device_type="cuda", dtype=amp_dtype):
-                    feats = model(images) + model(torch.flip(images, dims=[3]))
-            else:
+            amp_ctx = (
+                torch.autocast(device_type="cuda", dtype=amp_dtype)
+                if amp_enabled and device.type == "cuda"
+                else contextlib.nullcontext()
+            )
+            with amp_ctx:
                 feats = model(images) + model(torch.flip(images, dims=[3]))
 
             feats = torch.nn.functional.normalize(feats.float(), p=2, dim=1)

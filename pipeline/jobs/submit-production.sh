@@ -72,6 +72,8 @@ done
 SPECIES_DEP=$(IFS=:; echo "${SPECIES_JOBS[*]}")
 MERGE_JOB=$(sbatch --parsable --dependency="afterok:${SPECIES_DEP}" --export=ALL jobs/run-merge.sbatch)
 
+# Write a JSON manifest of submitted SLURM job IDs for tracking/verification.
+# Inline Python because the values are dynamic (job IDs from sbatch above).
 python - <<PY
 import json
 from pathlib import Path

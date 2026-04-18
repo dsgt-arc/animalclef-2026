@@ -31,7 +31,7 @@ Dispatcher
 ----------
 :func:`cluster_test_pairs` routes on ``cfg["cluster_method"]``:
 
-- ``cc`` → :func:`cluster_test_pairs_cc` (union-find on kept edges).
+- ``cc`` → :func:`cluster_test_pairs_cc` (scipy connected components on kept edges).
 - ``leiden`` → :func:`cluster_test_pairs_leiden` (CPM partition).
 
 Adding a clustering method
@@ -54,6 +54,8 @@ import igraph as ig
 import leidenalg as la
 import numpy as np
 import pandas as pd
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
 
 from ..data import get_species_meta, load_dataset
 from ..timing import timed_event
@@ -82,29 +84,6 @@ def write_labels_and_attach(
     with atomic_write_path(attach_path) as tmp_path:
         with open(tmp_path, "w") as f:
             json.dump({int(k): str(v) for k, v in comp_attach.items()}, f)
-
-
-class UnionFind:
-    """Standard union-find with path compression + size-based union."""
-
-    def __init__(self, n: int):
-        self.parent = np.arange(n)
-        self.size = np.ones(n, dtype=np.int32)
-
-    def find(self, x: int) -> int:
-        while self.parent[x] != x:
-            self.parent[x] = self.parent[self.parent[x]]
-            x = int(self.parent[x])
-        return x
-
-    def union(self, a: int, b: int) -> None:
-        ra, rb = self.find(a), self.find(b)
-        if ra == rb:
-            return
-        if self.size[ra] < self.size[rb]:
-            ra, rb = rb, ra
-        self.parent[rb] = ra
-        self.size[ra] += self.size[rb]
 
 
 def _edge_keep_mask(pair_df: pd.DataFrame, cfg: Dict[str, Any]) -> np.ndarray:
@@ -156,20 +135,22 @@ def _edge_keep_mask(pair_df: pd.DataFrame, cfg: Dict[str, Any]) -> np.ndarray:
 def cluster_test_pairs_cc(
     pair_df: pd.DataFrame, n_test: int, cfg: Dict[str, Any]
 ) -> np.ndarray:
-    """Union-find clustering: one component per connected cluster of kept edges."""
+    """Connected-component clustering via scipy on kept edges."""
     if len(pair_df) == 0:
         return np.arange(n_test, dtype=np.int32)
 
-    uf = UnionFind(n_test)
     keep = _edge_keep_mask(pair_df, cfg)
-    kept_df = pair_df.loc[keep].sort_values("p_same", ascending=False)
+    kept_df = pair_df.loc[keep]
 
-    for r in kept_df.itertuples(index=False):
-        uf.union(int(r.i), int(r.j))
+    if len(kept_df) == 0:
+        return np.arange(n_test, dtype=np.int32)
 
-    labels = np.array([uf.find(i) for i in range(n_test)], dtype=np.int32)
-    labels = pd.factorize(labels)[0]
-    return labels
+    rows = kept_df["i"].to_numpy(np.int32)
+    cols = kept_df["j"].to_numpy(np.int32)
+    data = np.ones(len(kept_df), dtype=np.int8)
+    graph = csr_matrix((data, (rows, cols)), shape=(n_test, n_test))
+    _, labels = connected_components(graph, directed=False)
+    return pd.factorize(labels)[0].astype(np.int32)
 
 
 def cluster_test_pairs_leiden(
@@ -186,6 +167,10 @@ def cluster_test_pairs_leiden(
     if len(kept_df) == 0:
         return np.arange(n_test, dtype=np.int32)
 
+    # Edge weight formula for Leiden community detection:
+    #  1. Base weight = (p_same - floor), clipped to remove weak edges.
+    #  2. +5% boost per mutual top-k rank (reciprocal neighbours are more reliable).
+    #  3. +2% boost per common neighbour (up to 5; triangles signal community structure).
     floor = float(cfg.get("leiden_edge_floor", cfg["tau_expand"]))
     weights = np.clip(kept_df["p_same"].to_numpy(np.float64) - floor, 1e-6, None)
     weights *= 1.0 + 0.05 * kept_df["mutual_topk"].to_numpy(np.float64)
@@ -238,14 +223,18 @@ def attach_components_to_known(
     out["component"] = comp_labels[out["i"].values]
     out["train_identity"] = train_meta.iloc[out["j"].values]["identity"].values
 
-    agg = (
+    # Score each (component, train_identity) candidate by max/mean similarity
+    # and support count (number of matching pairs).
+    attachment_scores = (
         out.groupby(["component", "train_identity"])["p_same"]
         .agg(pmax="max", pmean="mean", support="count")
         .reset_index()
     )
 
+    # For each component, attach to the best-scoring training identity
+    # if it passes p/margin/support thresholds.
     comp_attach: Dict[int, str] = {}
-    for comp, g in agg.groupby("component"):
+    for comp, g in attachment_scores.groupby("component"):
         g = g.sort_values(["pmax", "pmean"], ascending=False).reset_index(drop=True)
         best = g.iloc[0]
         second = g.iloc[1]["pmax"] if len(g) > 1 else 0.0

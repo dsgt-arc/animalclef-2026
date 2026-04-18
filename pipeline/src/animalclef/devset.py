@@ -53,6 +53,7 @@ def deterministic_order(values: Iterable[str], seed: int) -> list[str]:
 
 
 def identity_size_bucket(n_images: int) -> str:
+    """Classify an identity's image count into a size-bucket label."""
     n = int(n_images)
     if n <= 1:
         return "1"
@@ -277,7 +278,7 @@ def build_labeled_species_dev_split(
     return pipeline_rows, truth_rows, summary
 
 
-def build_texas_dev_split(
+def build_lizard_dev_split(
     metadata: pd.DataFrame,
     *,
     fraction: float = DEFAULT_TEXAS_IMAGE_FRACTION,
@@ -348,7 +349,7 @@ def build_dev_metadata(
         truth_parts.append(truth)
         summaries["species"][species] = summary
 
-    texas_rows, texas_summary = build_texas_dev_split(
+    texas_rows, texas_summary = build_lizard_dev_split(
         metadata,
         fraction=texas_fraction,
         seed=seed + 999,

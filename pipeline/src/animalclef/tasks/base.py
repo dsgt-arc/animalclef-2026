@@ -49,6 +49,10 @@ import yaml
 def atomic_write_path(final_path: str) -> Iterator[str]:
     """Yield a sibling temp path that is renamed to ``final_path`` on success.
 
+    Luigi targets handle task-level completion, but tasks that write multiple
+    output files need per-file atomicity: if a crash occurs mid-run, each
+    individual file is either fully written or absent.
+
     Guarantees: if the body raises, the temp file is removed and
     ``final_path`` is untouched; if the body completes, the rename is
     atomic (``os.replace`` on POSIX). The parent directory is created.
@@ -74,7 +78,10 @@ def atomic_write_path(final_path: str) -> Iterator[str]:
 
 @lru_cache(maxsize=None)
 def _load_yaml_cached(path: str) -> Dict[str, Any]:
-    """Cached YAML load keyed on absolute path."""
+    """Cached YAML load keyed on absolute path.
+
+    Every task in the DAG reads the same config; cache avoids redundant I/O.
+    """
     with open(path) as f:
         return yaml.safe_load(f) or {}
 

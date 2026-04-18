@@ -10,39 +10,12 @@ import pandas as pd
 import pytest
 
 from animalclef.tasks.clustering import (
-    UnionFind,
     _edge_keep_mask,
     attach_components_to_known,
     cluster_test_pairs,
     cluster_test_pairs_cc,
     write_labels_and_attach,
 )
-
-
-class TestUnionFind:
-    def test_basic_union_find(self):
-        uf = UnionFind(5)
-        uf.union(0, 1)
-        uf.union(2, 3)
-        assert uf.find(0) == uf.find(1)
-        assert uf.find(2) == uf.find(3)
-        assert uf.find(0) != uf.find(2)
-        assert uf.find(4) == 4
-
-    def test_idempotent_union(self):
-        uf = UnionFind(3)
-        uf.union(0, 1)
-        uf.union(0, 1)
-        root = uf.find(0)
-        assert uf.find(1) == root
-
-    def test_chained_unions_collapse(self):
-        uf = UnionFind(5)
-        uf.union(0, 1)
-        uf.union(1, 2)
-        uf.union(2, 3)
-        roots = {uf.find(i) for i in range(4)}
-        assert len(roots) == 1
 
 
 class TestEdgeKeepMask:
