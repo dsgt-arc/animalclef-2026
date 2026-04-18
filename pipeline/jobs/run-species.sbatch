@@ -21,8 +21,7 @@ set -euo pipefail
 
 SPECIES="${1:?Usage: sbatch jobs/run-species.sbatch <species>}"
 
-REPO_ROOT="${SLURM_SUBMIT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"
-PIPELINE_DIR="${REPO_ROOT}/pipeline"
+PIPELINE_DIR="${SLURM_SUBMIT_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 cd "$PIPELINE_DIR"
 mkdir -p logs
 
