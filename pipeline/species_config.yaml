@@ -51,14 +51,15 @@ species:
     retrieval_k_train: 30
     pair_k_train: 20
     train_pair_topk: 48
-    tau_core: 0.93
-    tau_expand: 0.88
-    leiden_resolution: 0.02
-    leiden_edge_floor: 0.82
-    min_common_nbrs: 2
-    known_attach_p: 0.94
-    known_attach_margin: 0.04
-    known_attach_support: 2
+    tau_core: 0.84
+    tau_expand: 0.82
+    leiden_resolution: 0.001174
+    leiden_edge_floor: 0.708516
+    min_common_nbrs: 1
+    known_attach_p: 0.92
+    known_attach_margin: 0.0
+    known_attach_support: 1
+    cluster_method: cc
     local_max_side: 512
     local_max_kp: 2048
     max_pos_per_img: 6
@@ -74,14 +75,14 @@ species:
     retrieval_k_train: 30
     pair_k_train: 30
     train_pair_topk: 72
-    tau_core: 0.96
-    tau_expand: 0.88
-    leiden_resolution: 0.03
-    leiden_edge_floor: 0.90
-    min_common_nbrs: 3
-    known_attach_p: 0.95
-    known_attach_margin: 0.04
-    known_attach_support: 2
+    tau_core: 0.92
+    tau_expand: 0.78
+    leiden_resolution: 0.008
+    leiden_edge_floor: 0.82
+    min_common_nbrs: 2
+    known_attach_p: 0.90
+    known_attach_margin: 0.0
+    known_attach_support: 1
     local_max_side: 512
     local_max_kp: 2048
     max_pos_per_img: 8
@@ -97,13 +98,13 @@ species:
     retrieval_k_train: 30
     pair_k_train: 30
     train_pair_topk: 48
-    tau_core: 0.92
-    tau_expand: 0.85
-    leiden_resolution: 0.02
-    leiden_edge_floor: 0.81
-    min_common_nbrs: 2
-    known_attach_p: 0.93
-    known_attach_margin: 0.04
+    tau_core: 0.95
+    tau_expand: 0.89
+    leiden_resolution: 0.03
+    leiden_edge_floor: 0.85
+    min_common_nbrs: 3
+    known_attach_p: 0.95
+    known_attach_margin: 0.06
     known_attach_support: 2
     local_max_side: 512
     local_max_kp: 2048

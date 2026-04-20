@@ -221,6 +221,10 @@ artifacts/
 **/logs/*.err
 autoresearch.logs/
 autoresearch.dev-profile.summary.json
+autoresearch.jsonl
+autoresearch.summary.json
+autoresearch.best-config.yaml
+users/anthony/experiments/animalclef2026-tracking/threshold-sweeps/
 
 # NFS lock files
 .nfs*
