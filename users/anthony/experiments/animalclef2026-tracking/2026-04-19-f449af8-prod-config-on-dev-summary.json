@@ -1,0 +1,229 @@
+{
+  "ari_LynxID2025": 0.4404284482369814,
+  "ari_SalamanderID2025": 0.5536246276067527,
+  "ari_SeaTurtleID2022": 0.930265688231409,
+  "ari_mean": 0.6414395880250477,
+  "events": [
+    {
+      "duration_s": 697.668913,
+      "event": "local_matching_tg"
+    },
+    {
+      "duration_s": 609.704474,
+      "event": "local_matching_tt"
+    },
+    {
+      "duration_s": 65.410818,
+      "event": "extract_global_features"
+    },
+    {
+      "duration_s": 62.421005,
+      "event": "pair_model_local_matching"
+    },
+    {
+      "duration_s": 0.130128,
+      "event": "pair_model_fit"
+    },
+    {
+      "duration_s": 0.067612,
+      "event": "attach_components_to_known"
+    },
+    {
+      "duration_s": 0.064037,
+      "event": "score_pairs"
+    },
+    {
+      "duration_s": 0.025087,
+      "event": "merge_submission"
+    },
+    {
+      "duration_s": 0.022567,
+      "event": "pair_model_train_retrieval"
+    },
+    {
+      "duration_s": 0.018071,
+      "event": "cluster_test_pairs"
+    },
+    {
+      "duration_s": 0.00353,
+      "event": "topk_retrieval_tt"
+    },
+    {
+      "duration_s": 0.003134,
+      "event": "build_species_submission"
+    },
+    {
+      "duration_s": 0.001863,
+      "event": "topk_retrieval_tg"
+    }
+  ],
+  "species_events": [
+    {
+      "duration_s": 510.630436,
+      "species_event": "LynxID2025:local_matching_tg"
+    },
+    {
+      "duration_s": 475.292807,
+      "species_event": "LynxID2025:local_matching_tt"
+    },
+    {
+      "duration_s": 159.947646,
+      "species_event": "SeaTurtleID2022:local_matching_tg"
+    },
+    {
+      "duration_s": 91.78409,
+      "species_event": "SeaTurtleID2022:local_matching_tt"
+    },
+    {
+      "duration_s": 43.672724,
+      "species_event": "LynxID2025:extract_global_features"
+    },
+    {
+      "duration_s": 30.15891,
+      "species_event": "SeaTurtleID2022:pair_model_local_matching"
+    },
+    {
+      "duration_s": 27.090831,
+      "species_event": "SalamanderID2025:local_matching_tg"
+    },
+    {
+      "duration_s": 24.287202,
+      "species_event": "SalamanderID2025:local_matching_tt"
+    },
+    {
+      "duration_s": 24.204248,
+      "species_event": "LynxID2025:pair_model_local_matching"
+    },
+    {
+      "duration_s": 18.340375,
+      "species_event": "TexasHornedLizards:local_matching_tt"
+    },
+    {
+      "duration_s": 12.405413,
+      "species_event": "SeaTurtleID2022:extract_global_features"
+    },
+    {
+      "duration_s": 8.057847,
+      "species_event": "SalamanderID2025:pair_model_local_matching"
+    },
+    {
+      "duration_s": 5.935363,
+      "species_event": "SalamanderID2025:extract_global_features"
+    },
+    {
+      "duration_s": 3.397318,
+      "species_event": "TexasHornedLizards:extract_global_features"
+    },
+    {
+      "duration_s": 0.130128,
+      "species_event": "global:pair_model_fit"
+    },
+    {
+      "duration_s": 0.041199,
+      "species_event": "LynxID2025:score_pairs"
+    },
+    {
+      "duration_s": 0.036822,
+      "species_event": "LynxID2025:attach_components_to_known"
+    },
+    {
+      "duration_s": 0.025087,
+      "species_event": "global:merge_submission"
+    },
+    {
+      "duration_s": 0.021323,
+      "species_event": "SeaTurtleID2022:pair_model_train_retrieval"
+    },
+    {
+      "duration_s": 0.016542,
+      "species_event": "SeaTurtleID2022:attach_components_to_known"
+    },
+    {
+      "duration_s": 0.014248,
+      "species_event": "SalamanderID2025:attach_components_to_known"
+    },
+    {
+      "duration_s": 0.013781,
+      "species_event": "SeaTurtleID2022:score_pairs"
+    },
+    {
+      "duration_s": 0.008405,
+      "species_event": "SeaTurtleID2022:cluster_test_pairs"
+    },
+    {
+      "duration_s": 0.005448,
+      "species_event": "SalamanderID2025:score_pairs"
+    },
+    {
+      "duration_s": 0.004278,
+      "species_event": "SalamanderID2025:cluster_test_pairs"
+    },
+    {
+      "duration_s": 0.003609,
+      "species_event": "TexasHornedLizards:score_pairs"
+    },
+    {
+      "duration_s": 0.003165,
+      "species_event": "LynxID2025:cluster_test_pairs"
+    },
+    {
+      "duration_s": 0.002223,
+      "species_event": "TexasHornedLizards:cluster_test_pairs"
+    },
+    {
+      "duration_s": 0.001585,
+      "species_event": "LynxID2025:topk_retrieval_tt"
+    },
+    {
+      "duration_s": 0.001,
+      "species_event": "LynxID2025:build_species_submission"
+    },
+    {
+      "duration_s": 0.000917,
+      "species_event": "LynxID2025:topk_retrieval_tg"
+    },
+    {
+      "duration_s": 0.000861,
+      "species_event": "SeaTurtleID2022:build_species_submission"
+    },
+    {
+      "duration_s": 0.000802,
+      "species_event": "SalamanderID2025:build_species_submission"
+    },
+    {
+      "duration_s": 0.000745,
+      "species_event": "SeaTurtleID2022:topk_retrieval_tt"
+    },
+    {
+      "duration_s": 0.000647,
+      "species_event": "SalamanderID2025:pair_model_train_retrieval"
+    },
+    {
+      "duration_s": 0.000612,
+      "species_event": "SalamanderID2025:topk_retrieval_tt"
+    },
+    {
+      "duration_s": 0.000597,
+      "species_event": "LynxID2025:pair_model_train_retrieval"
+    },
+    {
+      "duration_s": 0.000588,
+      "species_event": "TexasHornedLizards:topk_retrieval_tt"
+    },
+    {
+      "duration_s": 0.000516,
+      "species_event": "SeaTurtleID2022:topk_retrieval_tg"
+    },
+    {
+      "duration_s": 0.000471,
+      "species_event": "TexasHornedLizards:build_species_submission"
+    },
+    {
+      "duration_s": 0.00043,
+      "species_event": "SalamanderID2025:topk_retrieval_tg"
+    }
+  ],
+  "total_timed_s": 1435.541239,
+  "truth_rows": 517.0,
+  "wall_s": 1499.804965
+}
