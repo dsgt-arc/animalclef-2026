@@ -193,5 +193,109 @@ def make_dev_root_cmd(
     typer.echo(json.dumps(manifest, indent=2, sort_keys=True))
 
 
+@app.command("threshold-sweep")
+def threshold_sweep_cmd(
+    data_root: Path = typer.Option(..., help="Fixed principled dev data root"),
+    artifact_root: Path = typer.Option(
+        ..., help="Artifact root containing cached scored_pairs.parquet files"
+    ),
+    config: Path = typer.Option(_DEFAULT_CONFIG, help="Base species config YAML"),
+    candidates_jsonl: Path = typer.Option(
+        ..., help="JSONL file with one threshold candidate per line"
+    ),
+    results_path: Path = typer.Option(
+        Path("threshold-sweep-results.jsonl"),
+        help="Append-only JSONL or CSV results table",
+    ),
+    summary_path: Path = typer.Option(
+        Path("threshold-sweep-summary.json"),
+        help="Summary JSON for this sweep run",
+    ),
+    best_config_out: Path = typer.Option(
+        Path("threshold-sweep-best.yaml"),
+        help="Concrete YAML config for the best candidate",
+    ),
+    leiden_seeds: str = typer.Option(
+        "",
+        help="Optional comma-separated Leiden seeds for robust aggregated evaluation",
+    ),
+    primary_metric: str = typer.Option(
+        "ari_mean",
+        help="Metric key used to choose the best candidate in the sweep summary",
+    ),
+):
+    """Evaluate clustering/attachment threshold candidates from cached dev artifacts."""
+    from .sweep import run_threshold_sweep
+
+    summary = run_threshold_sweep(
+        data_root=data_root,
+        artifact_root=artifact_root,
+        config_path=config,
+        candidates_jsonl=candidates_jsonl,
+        results_path=results_path,
+        summary_path=summary_path,
+        best_config_out=best_config_out,
+        leiden_seeds=leiden_seeds,
+        primary_metric=primary_metric,
+    )
+    best = summary["best"]
+    typer.echo(json.dumps(summary, indent=2, sort_keys=True))
+    typer.echo(f"METRIC ari_mean={best['ari_mean']:.6f}")
+    typer.echo(f"METRIC eval_wall_s={best['eval_wall_s']:.6f}")
+    typer.echo(f"METRIC truth_rows={best['truth_rows']:.0f}")
+    typer.echo(
+        f"METRIC candidates_evaluated={float(summary['candidates_evaluated']):.0f}"
+    )
+    if "ari_mean_min" in best:
+        typer.echo(f"METRIC ari_mean_min={best['ari_mean_min']:.6f}")
+        typer.echo(f"METRIC ari_mean_max={best['ari_mean_max']:.6f}")
+    if summary.get("leiden_seeds"):
+        typer.echo(
+            f"METRIC leiden_seed_count={float(len(summary['leiden_seeds'])):.0f}"
+        )
+    for species in ("LynxID2025", "SalamanderID2025", "SeaTurtleID2022"):
+        key = f"ari_{species}"
+        if key in best:
+            typer.echo(f"METRIC {key}={best[key]:.6f}")
+
+
+@app.command("suggest-lynx-thresholds")
+def suggest_lynx_thresholds_cmd(
+    results_path: Path = typer.Option(
+        ..., help="Threshold-sweep JSONL results history"
+    ),
+    output_jsonl: Path = typer.Option(..., help="Where to write suggested candidates"),
+    batch_size: int = typer.Option(8, help="Number of new candidates to suggest"),
+    sample_size: int = typer.Option(
+        4096, help="Random sample count for surrogate acquisition search"
+    ),
+    seed: int = typer.Option(42, help="Random seed"),
+    include_baseline: bool = typer.Option(
+        True, help="Prepend the current baseline config as candidate 0"
+    ),
+    include_anchor: bool = typer.Option(
+        True, help="Also prepend the original tracked Lynx anchor candidate"
+    ),
+    required_leiden_seed_count: int = typer.Option(
+        0,
+        help="If >0, only fit the proposer on results with this Leiden seed count",
+    ),
+):
+    """Suggest a Lynx-focused Bayesian batch from prior sweep results."""
+    from .search import suggest_lynx_candidates, write_candidates_jsonl
+
+    candidates = suggest_lynx_candidates(
+        results_path,
+        batch_size=batch_size,
+        sample_size=sample_size,
+        seed=seed,
+        include_baseline=include_baseline,
+        include_anchor=include_anchor,
+        required_seed_count=required_leiden_seed_count or None,
+    )
+    write_candidates_jsonl(candidates, output_jsonl)
+    typer.echo(json.dumps(candidates, indent=2, sort_keys=True))
+
+
 def main() -> None:
     app()

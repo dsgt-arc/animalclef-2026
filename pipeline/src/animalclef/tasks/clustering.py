@@ -187,7 +187,7 @@ def cluster_test_pairs_leiden(
         resolution_parameter=float(cfg.get("leiden_resolution", 0.03)),
         n_iterations=int(cfg.get("leiden_n_iterations", -1)),
         max_comm_size=int(cfg.get("leiden_max_comm_size", 0)),
-        seed=SEED,
+        seed=int(cfg.get("leiden_seed", SEED)),
     )
     labels = np.asarray(partition.membership, dtype=np.int32)
     return pd.factorize(labels)[0].astype(np.int32)
