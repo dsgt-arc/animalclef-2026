@@ -1,0 +1,23 @@
+# --- Project Specific ---
+# Ignore the manually cloned research repository
+DarkIR/
+
+# Ignore the restoration outputs and plots
+restoration_results/
+
+# --- Python & Environment ---
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.env
+.ipynb_checkpoints/
+
+# --- PACE / Slurm Logs ---
+logs/
+*.out
+*.err
+
+# --- OS Specific ---
+.DS_Store
+Thumbs.db

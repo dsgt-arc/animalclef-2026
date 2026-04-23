@@ -1,0 +1,18 @@
+# --- Project Specific ---
+
+# --- Python & Environment ---
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.env
+.ipynb_checkpoints/
+
+# --- PACE / Slurm Logs ---
+logs/
+*.out
+*.err
+
+# --- OS Specific ---
+.DS_Store
+Thumbs.db
