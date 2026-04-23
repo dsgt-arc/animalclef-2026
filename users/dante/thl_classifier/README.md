@@ -1,1 +1,1 @@
-## Texas Horned Lizards Classifier
+# Texas Horned Lizards Classifier
