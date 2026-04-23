@@ -7,7 +7,7 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --gres=gpu:1
 #SBATCH --mem=48G
-#SBATCH --time=8:00:00
+#SBATCH --time=2:00:00
 #SBATCH --output=/home/hice1/devangelista8/animalclef-2026/users/dante/uv-mapping-seaturtle/logs/pipeline-%j.out
 #SBATCH --error=/home/hice1/devangelista8/animalclef-2026/users/dante/uv-mapping-seaturtle/logs/pipeline-%j.err
 
