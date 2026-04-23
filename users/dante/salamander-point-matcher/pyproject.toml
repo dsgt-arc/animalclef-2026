@@ -1,0 +1,28 @@
+[project]
+name = "salamander-point-matcher"
+version = "0.1.0"
+description = "salamander point matcher pipeline environment"
+requires-python = ">=3.10,<3.11"
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "pillow>=10.4",
+    "tqdm>=4.67",
+    "opencv-python-headless>=4.10",
+    "torch>=2.7.0",
+    "torchvision>=0.22.0",
+    "timm>=1.0.15",
+    "transformers>=4.51.0,<5",
+    "scikit-learn>=1.6.1",
+    "lightgbm>=4.6.0",
+    "kornia>=0.8.0",
+    "igraph>=0.11.8",
+    "leidenalg>=0.10.2",
+    "wildlife-datasets>=1.0.8",
+    "scikit-image>=0.24.0", # Added for advanced matching metrics
+    "lightglue @ git+https://github.com/cvg/LightGlue.git",
+    "mambaglue @ git+https://github.com/url-kaist/MambaGlue.git",
+]
+
+[tool.uv]
+package = false
