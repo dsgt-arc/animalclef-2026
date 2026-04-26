@@ -57,6 +57,7 @@ import torch
 from PIL import Image, UnidentifiedImageError
 
 from ..data import get_species_meta, load_dataset
+from .preprocessing import PreprocessSplitImages, get_preprocess_steps
 from ..timing import timed_event
 from .base import BaseTask, atomic_write_path
 from .retrieval import (
@@ -404,6 +405,7 @@ class LocalFeatureStore:
         device,
         image_cache_size: int = DEFAULT_IMAGE_CACHE_SIZE,
         feature_cache_size: int = DEFAULT_FEATURE_CACHE_SIZE,
+        path_map: Optional[Dict[str, str]] = None,
     ):
         self.root_dir = root_dir
         self.max_side = max_side
@@ -415,6 +417,7 @@ class LocalFeatureStore:
         self.feature_cache: "OrderedDict[Tuple[str, str], Dict[str, Any]]" = (
             OrderedDict()
         )
+        self.path_map = dict(path_map or {})
 
         self.lg_branches: Dict[str, OfficialLightGlueBranch] = {}
         if "lg_superpoint" in self.active_branches:
@@ -438,11 +441,21 @@ class LocalFeatureStore:
         if any(b in self.active_branches for b in ("k_sift_adalam", "k_sift_fginn")):
             self.k_sift = KorniaSIFTBranch(max_kp, device)
 
+    def _resolve_path(self, rel_path: str) -> str:
+        mapped = self.path_map.get(rel_path)
+        if mapped:
+            return mapped
+        return (
+            rel_path
+            if os.path.isabs(rel_path)
+            else os.path.join(self.root_dir, rel_path)
+        )
+
     def get_image(self, rel_path: str):
         if rel_path in self.image_cache:
             self.image_cache.move_to_end(rel_path)
             return self.image_cache[rel_path]
-        abs_path = os.path.join(self.root_dir, rel_path)
+        abs_path = self._resolve_path(rel_path)
         image = load_rgb_tensor(abs_path, max_side=self.max_side)
         self.image_cache[rel_path] = image
         if self.image_cache_size > 0:
@@ -535,9 +548,34 @@ class RunLocalMatching(BaseTask):
         cfg.setdefault("feature_cache_size", DEFAULT_FEATURE_CACHE_SIZE)
         return cfg
 
+    def _preprocess_tasks(self) -> Dict[str, PreprocessSplitImages]:
+        cfg = self.species_cfg()
+        if not get_preprocess_steps(cfg):
+            return {}
+        reqs = {
+            "preprocess_test": PreprocessSplitImages(
+                species=self.species,
+                data_root=self.data_root,
+                artifact_root=self.artifact_root,
+                config_path=self.config_path,
+                limit=self.limit,
+                split="test",
+            )
+        }
+        if self.has_train:
+            reqs["preprocess_train"] = PreprocessSplitImages(
+                species=self.species,
+                data_root=self.data_root,
+                artifact_root=self.artifact_root,
+                config_path=self.config_path,
+                limit=self.limit,
+                split="train",
+            )
+        return reqs
+
     def requires(self):
         cfg = self._cfg()
-        return TopKRetrieval(
+        retrieval = TopKRetrieval(
             species=self.species,
             data_root=self.data_root,
             artifact_root=self.artifact_root,
@@ -547,6 +585,10 @@ class RunLocalMatching(BaseTask):
             retrieval_k_test=int(cfg["retrieval_k_test"]),
             retrieval_k_train=int(cfg["retrieval_k_train"]) if self.has_train else 0,
         )
+        preprocess = self._preprocess_tasks()
+        if not preprocess:
+            return retrieval
+        return {"retrieval": retrieval, **preprocess}
 
     def output(self):
         return self.output_path("matching", "local_scores.parquet")
@@ -556,7 +598,9 @@ class RunLocalMatching(BaseTask):
 
         cfg = self._cfg()
 
-        knn = np.load(self.requires().output().path)
+        reqs = self.requires()
+        retrieval_task = reqs["retrieval"] if isinstance(reqs, dict) else reqs
+        knn = np.load(retrieval_task.output().path)
         tt_idx = knn["tt_idx"]
         tt_sim = knn["tt_sim"]
         has_tg = "tg_idx" in knn.files
@@ -574,6 +618,31 @@ class RunLocalMatching(BaseTask):
             else pd.DataFrame()
         )
 
+        path_map: Dict[str, str] = {}
+        if isinstance(reqs, dict):
+            if "preprocess_test" in reqs:
+                manifest = pd.read_parquet(reqs["preprocess_test"].output().path)
+                path_map.update(
+                    dict(
+                        zip(
+                            manifest["path"].astype(str),
+                            manifest["processed_path"].astype(str),
+                            strict=True,
+                        )
+                    )
+                )
+            if "preprocess_train" in reqs:
+                manifest = pd.read_parquet(reqs["preprocess_train"].output().path)
+                path_map.update(
+                    dict(
+                        zip(
+                            manifest["path"].astype(str),
+                            manifest["processed_path"].astype(str),
+                            strict=True,
+                        )
+                    )
+                )
+
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         store = LocalFeatureStore(
             root_dir=str(self.data_root),
@@ -583,6 +652,7 @@ class RunLocalMatching(BaseTask):
             device=device,
             image_cache_size=int(cfg["image_cache_size"]),
             feature_cache_size=int(cfg["feature_cache_size"]),
+            path_map=path_map,
         )
 
         # test-test pairs

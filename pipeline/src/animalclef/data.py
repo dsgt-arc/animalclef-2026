@@ -51,7 +51,7 @@ import pandas as pd
 import torch
 import torchvision.transforms as T
 from PIL import Image
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Dataset
 
 
 class SquarePad:
@@ -65,6 +65,35 @@ class SquarePad:
         pad_r = m - w - pad_l
         pad_b = m - h - pad_t
         return T.functional.pad(img, [pad_l, pad_t, pad_r, pad_b], fill=0)
+
+
+class PathImageDataset(Dataset):
+    """Minimal image dataset backed by explicit image paths.
+
+    Paths may be absolute or relative to ``root_dir``. The object mirrors the
+    parts of the ``wildlife_datasets`` dataset API that feature extraction uses:
+    it exposes a mutable ``transform`` attribute and ``__getitem__`` returns a
+    tuple whose first element is the image tensor.
+    """
+
+    def __init__(self, paths, root_dir: str = ""):
+        self.paths = [str(p) for p in paths]
+        self.root_dir = str(root_dir)
+        self.transform = None
+
+    def __len__(self) -> int:
+        return len(self.paths)
+
+    def _resolve_path(self, path: str) -> str:
+        return path if os.path.isabs(path) else os.path.join(self.root_dir, path)
+
+    def __getitem__(self, idx: int):
+        path = self.paths[int(idx)]
+        with Image.open(self._resolve_path(path)) as img_in:
+            img = img_in.convert("RGB")
+        if self.transform is not None:
+            img = self.transform(img)
+        return img, path
 
 
 def make_loader(

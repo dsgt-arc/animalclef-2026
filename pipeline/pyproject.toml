@@ -29,6 +29,8 @@ dependencies = [
 gpu = [
     "kornia",
     "lightglue",
+    "spandrel",
+    "huggingface-hub",
 ]
 dev = [
     "pytest",

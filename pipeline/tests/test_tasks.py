@@ -11,6 +11,7 @@ from animalclef.tasks.calibration import FitPairModel, ScorePairs
 from animalclef.tasks.clustering import ClusterSpecies
 from animalclef.tasks.features import ExtractGlobalFeatures
 from animalclef.tasks.matching import RunLocalMatching
+from animalclef.tasks.preprocessing import PreprocessSplitImages
 from animalclef.tasks.retrieval import TopKRetrieval
 from animalclef.tasks.submission import BuildSpeciesSubmission, MergeSubmission
 
@@ -120,6 +121,50 @@ class TestWiring:
         reqs = task.requires()
         assert "test_feats" in reqs
         assert "train_feats" not in reqs
+
+    def test_extract_global_features_requires_preprocess_when_configured(
+        self, tmp_path
+    ):
+        cfg_path = tmp_path / "species_config.yaml"
+        cfg_path.write_text(
+            "species:\n"
+            "  SeaTurtleID2022:\n"
+            "    preprocess_steps:\n"
+            "      - op: upscale\n"
+            "        min_shorter_side: 128\n"
+        )
+        task = ExtractGlobalFeatures(
+            species="SeaTurtleID2022",
+            backbone="megadescriptor",
+            split="test",
+            config_path=str(cfg_path),
+            **COMMON,
+        )
+        req = task.requires()
+        assert isinstance(req, PreprocessSplitImages)
+        assert req.split == "test"
+
+    def test_run_local_matching_requires_preprocess_manifests_when_configured(
+        self, tmp_path
+    ):
+        cfg_path = tmp_path / "species_config.yaml"
+        cfg_path.write_text(
+            "species:\n"
+            "  SeaTurtleID2022:\n"
+            "    preprocess_steps:\n"
+            "      - op: upscale\n"
+            "        min_shorter_side: 128\n"
+        )
+        task = RunLocalMatching(
+            species="SeaTurtleID2022",
+            config_path=str(cfg_path),
+            **COMMON,
+        )
+        reqs = task.requires()
+        assert isinstance(reqs, dict)
+        assert isinstance(reqs["retrieval"], TopKRetrieval)
+        assert isinstance(reqs["preprocess_test"], PreprocessSplitImages)
+        assert isinstance(reqs["preprocess_train"], PreprocessSplitImages)
 
 
 class TestGPUResources:
