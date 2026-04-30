@@ -58,6 +58,7 @@ would break CPU-only installs.
 
 from __future__ import annotations
 
+import json
 import os
 from collections import OrderedDict
 from typing import Any, Dict, Iterable, Optional, Tuple
@@ -116,6 +117,65 @@ def filter_topk_by_validity(
                 out_sim[i, kept] = knn_sim[i, col]
                 kept += 1
     return out_idx, out_sim
+
+
+def canonical_synthetic_path(rel_path: str, view_key: str) -> str:
+    return f"{rel_path}::canonical_view={view_key}"
+
+
+def _parse_canonical_uv_paths(value: Any) -> Dict[str, str]:
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return {}
+    if isinstance(value, dict):
+        return {str(k): str(v) for k, v in value.items() if v}
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return {}
+        try:
+            raw = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+        if isinstance(raw, dict):
+            return {str(k): str(v) for k, v in raw.items() if v}
+    return {}
+
+
+def build_canonical_view_path_map_from_manifest(
+    manifest_df: pd.DataFrame,
+    out: Optional[Dict[str, Dict[str, str]]] = None,
+    synthetic_out: Optional[Dict[str, str]] = None,
+) -> Dict[str, Dict[str, str]]:
+    """Build ``rel_path → {view_key: synthetic_rel_path}`` for canonical views.
+
+    ``synthetic_out`` receives the synthetic path to absolute-PNG mapping used
+    by ``LocalFeatureStore``. If a manifest predates multi-view support, fall
+    back to ``canonical_uv_path`` as a single ``default`` view.
+    """
+    out = {} if out is None else out
+    synthetic_out = {} if synthetic_out is None else synthetic_out
+    if "canonical_uv_path" not in manifest_df.columns:
+        raise RuntimeError(
+            "fauna_canonical_uv configured but manifest is missing the "
+            "canonical_uv_path column. Re-run preprocessing."
+        )
+    cu = manifest_df.dropna(subset=["canonical_uv_path"])
+    if "canonical_uv_failed" in cu.columns:
+        cu = cu[~cu["canonical_uv_failed"].astype(bool)]
+    for row in cu.itertuples(index=False):
+        rel = str(row.path)
+        view_abs = {}
+        if "canonical_uv_paths" in cu.columns:
+            view_abs = _parse_canonical_uv_paths(row.canonical_uv_paths)
+        if not view_abs:
+            view_abs = {"default": str(row.canonical_uv_path)}
+        view_rel: Dict[str, str] = {}
+        for view_key, abs_path in view_abs.items():
+            synth = canonical_synthetic_path(rel, view_key)
+            synthetic_out[synth] = abs_path
+            view_rel[view_key] = synth
+        out[rel] = view_rel
+    return out
 
 
 def build_path_map_from_manifest(
@@ -653,6 +713,78 @@ class LocalFeatureStore:
         return out
 
 
+def _foreground_hist_similarity(
+    img0: torch.Tensor,
+    img1: torch.Tensor,
+    bg_gray: float = 0.15,
+    bins: int = 16,
+) -> float:
+    """Cheap canonical-view selector: grayscale histogram over non-bg pixels."""
+    gray0 = img0.mean(dim=0).reshape(-1)
+    gray1 = img1.mean(dim=0).reshape(-1)
+    mask0 = (gray0 - bg_gray).abs() > 0.03
+    mask1 = (gray1 - bg_gray).abs() > 0.03
+    if int(mask0.sum()) == 0 or int(mask1.sum()) == 0:
+        return float("-inf")
+    h0 = torch.histc(gray0[mask0].float(), bins=bins, min=0.0, max=1.0)
+    h1 = torch.histc(gray1[mask1].float(), bins=bins, min=0.0, max=1.0)
+    h0 = h0 / h0.sum().clamp(min=1e-8)
+    h1 = h1 / h1.sum().clamp(min=1e-8)
+    return float(torch.minimum(h0, h1).sum().item())
+
+
+class CanonicalViewSelectingStore:
+    """Select one cheap best canonical view per pair, then run normal matching.
+
+    Preprocessing may render multiple canonical surfel views. Running every
+    LightGlue branch on every view is too expensive, so this wrapper chooses a
+    same-view pair using a foreground histogram and delegates exactly one pair
+    to the underlying ``LocalFeatureStore``.
+    """
+
+    def __init__(
+        self,
+        base_store: LocalFeatureStore,
+        view_path_map: Dict[str, Dict[str, str]],
+        policy: str = "best_histogram",
+    ):
+        self.base_store = base_store
+        self.view_path_map = view_path_map
+        self.policy = str(policy or "best_histogram")
+        self._choice_cache: Dict[Tuple[str, str], str] = {}
+
+    def _choose_view(self, path0: str, path1: str) -> str:
+        key = (path0, path1) if path0 <= path1 else (path1, path0)
+        if key in self._choice_cache:
+            return self._choice_cache[key]
+        views0 = self.view_path_map.get(path0, {})
+        views1 = self.view_path_map.get(path1, {})
+        common = sorted(set(views0).intersection(views1))
+        if not common:
+            raise KeyError(f"No common canonical views for {path0!r}, {path1!r}")
+        if self.policy in {"first", "default"} or len(common) == 1:
+            best = common[0]
+        else:
+            best = common[0]
+            best_score = float("-inf")
+            for view in common:
+                img0 = self.base_store.get_image(views0[view])
+                img1 = self.base_store.get_image(views1[view])
+                score = _foreground_hist_similarity(img0, img1)
+                if score > best_score:
+                    best_score = score
+                    best = view
+        self._choice_cache[key] = best
+        return best
+
+    def summarize_pair(self, path0: str, path1: str) -> Dict[str, float]:
+        view = self._choose_view(path0, path1)
+        return self.base_store.summarize_pair(
+            self.view_path_map[path0][view],
+            self.view_path_map[path1][view],
+        )
+
+
 class RunLocalMatching(BaseTask):
     """Run local matching for the shortlist of retrieval candidates.
 
@@ -753,20 +885,31 @@ class RunLocalMatching(BaseTask):
 
         use_canonical_uv = has_canonical_uv_step(self.species_cfg())
         path_map: Dict[str, str] = {}
+        view_path_map: Dict[str, Dict[str, str]] = {}
 
         if isinstance(reqs, dict):
             if "preprocess_test" in reqs:
-                build_path_map_from_manifest(
-                    pd.read_parquet(reqs["preprocess_test"].output().path),
-                    use_canonical_uv,
-                    out=path_map,
-                )
+                manifest = pd.read_parquet(reqs["preprocess_test"].output().path)
+                if use_canonical_uv:
+                    build_canonical_view_path_map_from_manifest(
+                        manifest,
+                        out=view_path_map,
+                        synthetic_out=path_map,
+                    )
+                    build_path_map_from_manifest(manifest, True, out=path_map)
+                else:
+                    build_path_map_from_manifest(manifest, False, out=path_map)
             if "preprocess_train" in reqs:
-                build_path_map_from_manifest(
-                    pd.read_parquet(reqs["preprocess_train"].output().path),
-                    use_canonical_uv,
-                    out=path_map,
-                )
+                manifest = pd.read_parquet(reqs["preprocess_train"].output().path)
+                if use_canonical_uv:
+                    build_canonical_view_path_map_from_manifest(
+                        manifest,
+                        out=view_path_map,
+                        synthetic_out=path_map,
+                    )
+                    build_path_map_from_manifest(manifest, True, out=path_map)
+                else:
+                    build_path_map_from_manifest(manifest, False, out=path_map)
 
         # In canonical-UV mode, drop any candidate pair where either image
         # has no usable canonical UV. We must do this BEFORE handing pairs
@@ -776,10 +919,10 @@ class RunLocalMatching(BaseTask):
             test_paths = sp_test["path"].astype(str).tolist()
             train_paths = sp_train["path"].astype(str).tolist() if len(sp_train) else []
             valid_test_idx = frozenset(
-                i for i, p in enumerate(test_paths) if p in path_map
+                i for i, p in enumerate(test_paths) if p in view_path_map
             )
             valid_train_idx = frozenset(
-                i for i, p in enumerate(train_paths) if p in path_map
+                i for i, p in enumerate(train_paths) if p in view_path_map
             )
             n_test_dropped = len(test_paths) - len(valid_test_idx)
             n_train_dropped = len(train_paths) - len(valid_train_idx)
@@ -805,6 +948,12 @@ class RunLocalMatching(BaseTask):
             path_map=path_map,
             require_path_map=use_canonical_uv,
         )
+        if use_canonical_uv:
+            store = CanonicalViewSelectingStore(
+                store,
+                view_path_map,
+                policy=str(cfg.get("canonical_match_view_policy", "best_histogram")),
+            )
 
         # test-test pairs
         pair_k_test = (

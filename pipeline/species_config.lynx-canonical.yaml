@@ -50,6 +50,7 @@ species:
     cluster_method: cc
     local_max_side: 512
     local_max_kp: 2048
+    canonical_match_view_policy: best_histogram
     max_pos_per_img: 6
     max_neg_per_img: 6
     min_lg_strong_matches: 3
@@ -60,7 +61,7 @@ species:
         texture_resolution: 512
         cos_threshold: 0.2
         bary_threshold: 0.01
-        surfel_azimuth_deg: 90
+        surfel_azimuths: [90, 270]
         surfel_elevation_deg: 15
         surfel_point_size: 3
 

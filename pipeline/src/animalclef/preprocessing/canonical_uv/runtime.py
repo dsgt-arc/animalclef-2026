@@ -94,6 +94,29 @@ def validate_canonical_uv_step(step: Dict[str, Any]) -> None:
     point_size = int(step.get("surfel_point_size", step.get("point_size", 3)))
     if point_size <= 0 or point_size > 31:
         raise ValueError(f"surfel_point_size must be in [1, 31]; got {point_size}.")
+    azimuths = _canonical_surfel_azimuths(step)
+    if len(azimuths) > 8:
+        raise ValueError(
+            "surfel_azimuths supports at most 8 views to cap preprocessing cost."
+        )
+    for az in azimuths:
+        if not -360.0 <= az <= 360.0:
+            raise ValueError(f"surfel azimuth must be in [-360, 360]; got {az}.")
+
+
+def _canonical_surfel_azimuths(step: Dict[str, Any]) -> list[float]:
+    raw = step.get("surfel_azimuths", None)
+    if raw is None:
+        return [float(step.get("surfel_azimuth_deg", 90.0))]
+    if not isinstance(raw, (list, tuple)) or len(raw) == 0:
+        raise ValueError("surfel_azimuths must be a non-empty list of degrees")
+    return [float(x) for x in raw]
+
+
+def canonical_view_key(azimuth_deg: float) -> str:
+    """Stable manifest key / filename suffix for a surfel camera azimuth."""
+    az = int(round(float(azimuth_deg))) % 360
+    return f"az{az:03d}"
 
 
 def load_fauna_runtime(
@@ -192,6 +215,16 @@ def apply_canonical_uv(
         Raises on inference failure — the caller catches and records
         ``canonical_uv_failed=True``.
     """
+    views = apply_canonical_views(img, runtime, step)
+    return next(iter(views.values()))
+
+
+def apply_canonical_views(
+    img: Image.Image,
+    runtime: FaunaRuntime,
+    step: Dict[str, Any],
+) -> Dict[str, Image.Image]:
+    """Run Fauna once and render one or more canonical local-match images."""
     import torchvision.transforms.functional as TF
 
     from .extract import extract_surfels, extract_vertex_colors
@@ -219,8 +252,7 @@ def apply_canonical_uv(
 
     if fauna._canonical_prior is None and not allow_per_image_canonical:
         # Without a consensus mesh, every image gets its own DMTet topology
-        # and UV layouts drift between images — defeating the entire point
-        # of canonical-UV matching. Refuse to run silently.
+        # and UV layouts drift between images — defeating canonical matching.
         raise RuntimeError(
             "apply_canonical_uv: no consensus mesh attached to FaunaRuntime. "
             "Run BuildSpeciesCanonical first and pass canonical_mesh_path to "
@@ -229,12 +261,6 @@ def apply_canonical_uv(
         )
 
     pil_rgb = img.convert("RGB")
-
-    # H: cap the rasterization input. nvdiffrast allocates several
-    # full-resolution float buffers (face IDs + barycentrics + per-pixel
-    # normals/positions) per image — 4-8 MP camera-trap inputs OOM mid-job.
-    # Default 1024 keeps a balance between detail and headroom; users can
-    # tune via canonical_uv_max_input_dim in the YAML step.
     max_input_dim = int(step.get("canonical_uv_max_input_dim", 1024))
     if max_input_dim > 0 and max(pil_rgb.size) > max_input_dim:
         from PIL import Image as _Image
@@ -246,18 +272,12 @@ def apply_canonical_uv(
         )
         pil_rgb = pil_rgb.resize(new_size, _Image.Resampling.LANCZOS)
 
-    # Resized batch for Fauna inference.
     fauna_input = fauna.preprocess_image(pil_rgb)
-
-    # Full-resolution tensor for reprojection (after the cap above).
     highres = TF.to_tensor(pil_rgb).unsqueeze(0).to(fauna.device, non_blocking=True)
 
     if fauna._canonical_prior is not None:
-        # Use shared consensus topology — UVs are comparable across images.
         fauna_outputs = fauna.infer_with_canonical(fauna_input)
     else:
-        # Per-image canonical (diagnostic only; UV layout drifts). Reachable
-        # only when allow_per_image_canonical is explicitly set above.
         fauna_outputs = fauna.infer(fauna_input)
 
     prior_shape = fauna_outputs["prior_shape"]
@@ -279,27 +299,31 @@ def apply_canonical_uv(
         extent = (v_max - v_min).detach().cpu()
         distance_scale = float(step.get("surfel_camera_distance_scale", 2.5))
         distance = max(float(extent.max().item()) * distance_scale, 1e-3)
-        mvp = make_orbit_mvp(
-            center,
-            distance,
-            azimuth_deg=float(step.get("surfel_azimuth_deg", 90.0)),
-            elevation_deg=float(step.get("surfel_elevation_deg", 15.0)),
-            fov_deg=float(step.get("surfel_fov_deg", 25.0)),
-        )
         bg_raw = step.get("surfel_bg_color", [0.15, 0.15, 0.15])
         if not isinstance(bg_raw, (list, tuple)) or len(bg_raw) != 3:
             raise ValueError("surfel_bg_color must be a 3-element RGB list")
         bg_color = tuple(float(x) for x in bg_raw)
-        render = render_surfel_cloud(
-            surfels.canonical_pos,
-            surfels.color_srgb,
-            mvp,
-            resolution=(texture_resolution, texture_resolution),
-            bg_color=bg_color,
-            point_size=int(step.get("surfel_point_size", step.get("point_size", 3))),
-        )
-        arr = (render.detach().clamp(0, 1).cpu().numpy() * 255).astype(np.uint8)
-        return Image.fromarray(arr, mode="RGB")
+        point_size = int(step.get("surfel_point_size", step.get("point_size", 3)))
+        out: Dict[str, Image.Image] = {}
+        for az in _canonical_surfel_azimuths(step):
+            mvp = make_orbit_mvp(
+                center,
+                distance,
+                azimuth_deg=az,
+                elevation_deg=float(step.get("surfel_elevation_deg", 15.0)),
+                fov_deg=float(step.get("surfel_fov_deg", 25.0)),
+            )
+            render = render_surfel_cloud(
+                surfels.canonical_pos,
+                surfels.color_srgb,
+                mvp,
+                resolution=(texture_resolution, texture_resolution),
+                bg_color=bg_color,
+                point_size=point_size,
+            )
+            arr = (render.detach().clamp(0, 1).cpu().numpy() * 255).astype(np.uint8)
+            out[canonical_view_key(az)] = Image.fromarray(arr, mode="RGB")
+        return out
 
     if prior_shape.v_tex is None or prior_shape.t_tex_idx is None:
         raise RuntimeError(
@@ -327,4 +351,4 @@ def apply_canonical_uv(
     )
 
     arr = (uv_render.detach().clamp(0, 1).cpu().numpy() * 255).astype(np.uint8)
-    return Image.fromarray(arr, mode="RGB")
+    return {"uv_atlas": Image.fromarray(arr, mode="RGB")}

@@ -13,6 +13,6 @@ pytorch3d) are imported lazily so the pipeline package installs cleanly
 without GPU extras.
 """
 
-from .runtime import apply_canonical_uv, load_fauna_runtime
+from .runtime import apply_canonical_uv, apply_canonical_views, load_fauna_runtime
 
-__all__ = ["apply_canonical_uv", "load_fauna_runtime"]
+__all__ = ["apply_canonical_uv", "apply_canonical_views", "load_fauna_runtime"]

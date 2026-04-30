@@ -8,8 +8,11 @@ import pytest
 import torch
 
 from animalclef.tasks.matching import (
+    CanonicalViewSelectingStore,
     LocalFeatureStore,
+    build_canonical_view_path_map_from_manifest,
     build_path_map_from_manifest,
+    canonical_synthetic_path,
     filter_topk_by_validity,
 )
 from animalclef.tasks.retrieval import (
@@ -73,6 +76,66 @@ def test_canonical_required_column_missing_raises():
     df = pd.DataFrame([{"path": "x.jpg", "processed_path": "/data/x.jpg"}])
     with pytest.raises(RuntimeError, match="canonical_uv_path"):
         build_path_map_from_manifest(df, use_canonical_uv=True)
+
+
+def test_canonical_view_path_map_builds_synthetic_entries():
+    manifest = pd.DataFrame(
+        [
+            {
+                "path": "a.jpg",
+                "canonical_uv_path": "/uv/a_az090.png",
+                "canonical_uv_paths": '{"az090":"/uv/a_az090.png","az270":"/uv/a_az270.png"}',
+                "canonical_uv_failed": False,
+            }
+        ]
+    )
+    synthetic: dict[str, str] = {}
+    view_map = build_canonical_view_path_map_from_manifest(
+        manifest, synthetic_out=synthetic
+    )
+
+    assert view_map == {
+        "a.jpg": {
+            "az090": canonical_synthetic_path("a.jpg", "az090"),
+            "az270": canonical_synthetic_path("a.jpg", "az270"),
+        }
+    }
+    assert synthetic[canonical_synthetic_path("a.jpg", "az270")] == "/uv/a_az270.png"
+
+
+def test_canonical_view_selecting_store_uses_best_histogram():
+    class _Base:
+        def __init__(self):
+            self.calls = []
+            self.images = {
+                "a90": torch.zeros(3, 8, 8) + 0.15,
+                "b90": torch.zeros(3, 8, 8) + 0.15,
+                "a270": torch.zeros(3, 8, 8) + 0.15,
+                "b270": torch.zeros(3, 8, 8) + 0.15,
+            }
+            self.images["a90"][:, 2:6, 2:6] = 0.9
+            self.images["b90"][:, 2:6, 2:6] = 0.1
+            self.images["a270"][:, 2:6, 2:6] = 0.75
+            self.images["b270"][:, 2:6, 2:6] = 0.75
+
+        def get_image(self, path):
+            return self.images[path]
+
+        def summarize_pair(self, path0, path1):
+            self.calls.append((path0, path1))
+            return {"lg_disk_n": 1}
+
+    base = _Base()
+    store = CanonicalViewSelectingStore(
+        base,
+        {
+            "a.jpg": {"az090": "a90", "az270": "a270"},
+            "b.jpg": {"az090": "b90", "az270": "b270"},
+        },
+    )
+
+    assert store.summarize_pair("a.jpg", "b.jpg") == {"lg_disk_n": 1}
+    assert base.calls == [("a270", "b270")]
 
 
 def test_path_map_accumulates_across_calls():

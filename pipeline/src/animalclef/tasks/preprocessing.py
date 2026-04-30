@@ -615,29 +615,88 @@ class PreprocessSplitImages(BaseTask):
                         out_w, out_h = out_img.size
 
                         canonical_uv_path = None
+                        canonical_uv_paths: Dict[str, str] | None = None
                         canonical_uv_failed = False
                         if canonical_uv_step is not None:
-                            from ..preprocessing.canonical_uv import apply_canonical_uv
+                            from ..preprocessing.canonical_uv import (
+                                apply_canonical_views,
+                            )
 
                             rel_stem = Path(src_rel)
-                            uv_out_abs = (
-                                canonical_uv_root
-                                / rel_stem.parent
-                                / f"{rel_stem.stem}.png"
-                            )
-                            if uv_out_abs.exists():
-                                canonical_uv_path = str(uv_out_abs)
+                            expected_views = None
+                            try:
+                                from ..preprocessing.canonical_uv.runtime import (
+                                    canonical_view_key,
+                                    _canonical_surfel_azimuths,
+                                )
+
+                                mode = (
+                                    str(
+                                        canonical_uv_step.get(
+                                            "canonical_render_mode",
+                                            canonical_uv_step.get(
+                                                "render_mode", "surfel"
+                                            ),
+                                        )
+                                    )
+                                    .strip()
+                                    .lower()
+                                )
+                                expected_views = (
+                                    [
+                                        canonical_view_key(az)
+                                        for az in _canonical_surfel_azimuths(
+                                            canonical_uv_step
+                                        )
+                                    ]
+                                    if mode in {"surfel", "surfel_render"}
+                                    else ["uv_atlas"]
+                                )
+                            except Exception:
+                                expected_views = None
+
+                            def _view_path(
+                                view_key: str, stem: Path = rel_stem
+                            ) -> Path:
+                                suffix = (
+                                    "" if view_key == "uv_atlas" else f"_{view_key}"
+                                )
+                                return (
+                                    canonical_uv_root
+                                    / stem.parent
+                                    / f"{stem.stem}{suffix}.png"
+                                )
+
+                            if expected_views and all(
+                                _view_path(v).exists() for v in expected_views
+                            ):
+                                canonical_uv_paths = {
+                                    v: str(_view_path(v)) for v in expected_views
+                                }
+                                canonical_uv_path = canonical_uv_paths[
+                                    expected_views[0]
+                                ]
                             else:
                                 try:
-                                    uv_img = apply_canonical_uv(
+                                    uv_imgs = apply_canonical_views(
                                         src_img,
                                         fauna_runtime,
                                         canonical_uv_step,
                                     )
-                                    uv_out_abs.parent.mkdir(parents=True, exist_ok=True)
-                                    with atomic_write_path(str(uv_out_abs)) as tmp_path:
-                                        uv_img.save(tmp_path, format="PNG")
-                                    canonical_uv_path = str(uv_out_abs)
+                                    canonical_uv_paths = {}
+                                    for view_key, uv_img in uv_imgs.items():
+                                        uv_out_abs = _view_path(view_key)
+                                        uv_out_abs.parent.mkdir(
+                                            parents=True, exist_ok=True
+                                        )
+                                        with atomic_write_path(
+                                            str(uv_out_abs)
+                                        ) as tmp_path:
+                                            uv_img.save(tmp_path, format="PNG")
+                                        canonical_uv_paths[view_key] = str(uv_out_abs)
+                                    canonical_uv_path = next(
+                                        iter(canonical_uv_paths.values())
+                                    )
                                 except Exception as exc:
                                     canonical_uv_failed = True
                                     canonical_uv_failures += 1
@@ -680,6 +739,11 @@ class PreprocessSplitImages(BaseTask):
                     }
                     if track_canonical_uv:
                         row_out["canonical_uv_path"] = canonical_uv_path
+                        row_out["canonical_uv_paths"] = (
+                            json.dumps(canonical_uv_paths, sort_keys=True)
+                            if canonical_uv_paths
+                            else None
+                        )
                         row_out["canonical_uv_failed"] = bool(canonical_uv_failed)
                     rows.append(row_out)
 

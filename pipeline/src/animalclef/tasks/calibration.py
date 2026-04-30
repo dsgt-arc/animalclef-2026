@@ -74,8 +74,10 @@ from ..timing import timed_event
 from .base import BaseTask, SPECIES_WITH_TRAIN, _load_yaml_cached, atomic_write_path
 from .features import ExtractGlobalFeatures
 from .matching import (
+    CanonicalViewSelectingStore,
     LocalFeatureStore,
     RunLocalMatching,
+    build_canonical_view_path_map_from_manifest,
     build_path_map_from_manifest,
 )
 from .preprocessing import PreprocessSplitImages, has_canonical_uv_step
@@ -428,6 +430,7 @@ class FitPairModel(luigi.Task):
             # When canonical UV is configured, swap the path_map so all
             # local-matching branches read UV PNGs instead of raw images.
             path_map: Dict[str, str] = {}
+            view_path_map: Dict[str, Dict[str, str]] = {}
             use_canonical_uv = has_canonical_uv_step(cfg)
             if use_canonical_uv:
                 preprocess_key = f"{sp}__preprocess_train"
@@ -437,15 +440,21 @@ class FitPairModel(luigi.Task):
                         f"PreprocessSplitImages(train) was not declared in "
                         f"FitPairModel.requires()."
                     )
+                manifest = pd.read_parquet(reqs[preprocess_key].output().path)
+                build_canonical_view_path_map_from_manifest(
+                    manifest,
+                    out=view_path_map,
+                    synthetic_out=path_map,
+                )
                 build_path_map_from_manifest(
-                    pd.read_parquet(reqs[preprocess_key].output().path),
+                    manifest,
                     use_canonical_uv=True,
                     out=path_map,
                 )
                 # Drop mined pairs touching images with no valid canonical UV.
                 train_paths = sp_train["path"].astype(str).tolist()
                 valid_idx = frozenset(
-                    i for i, p in enumerate(train_paths) if p in path_map
+                    i for i, p in enumerate(train_paths) if p in view_path_map
                 )
                 # A: also intersect the neighbour sets so common_nbrs /
                 # mutual_topk features use only mappable neighbours.
@@ -488,6 +497,14 @@ class FitPairModel(luigi.Task):
                 path_map=path_map,
                 require_path_map=use_canonical_uv,
             )
+            if use_canonical_uv:
+                store = CanonicalViewSelectingStore(
+                    store,
+                    view_path_map,
+                    policy=str(
+                        cfg.get("canonical_match_view_policy", "best_histogram")
+                    ),
+                )
             with timed_event(
                 "pair_model_local_matching",
                 species=str(sp),
