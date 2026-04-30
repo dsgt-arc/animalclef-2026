@@ -11,7 +11,10 @@ from animalclef.tasks.calibration import FitPairModel, ScorePairs
 from animalclef.tasks.clustering import ClusterSpecies
 from animalclef.tasks.features import ExtractGlobalFeatures
 from animalclef.tasks.matching import RunLocalMatching
-from animalclef.tasks.preprocessing import PreprocessSplitImages
+from animalclef.tasks.preprocessing import (
+    BuildSpeciesCanonical,
+    PreprocessSplitImages,
+)
 from animalclef.tasks.retrieval import TopKRetrieval
 from animalclef.tasks.submission import BuildSpeciesSubmission, MergeSubmission
 
@@ -165,6 +168,62 @@ class TestWiring:
         assert isinstance(reqs["retrieval"], TopKRetrieval)
         assert isinstance(reqs["preprocess_test"], PreprocessSplitImages)
         assert isinstance(reqs["preprocess_train"], PreprocessSplitImages)
+
+    def test_preprocess_split_requires_canonical_mesh_when_canonical_uv_active(
+        self, tmp_path
+    ):
+        cfg_path = tmp_path / "species_config.yaml"
+        cfg_path.write_text(
+            "species:\n"
+            "  LynxID2025:\n"
+            "    preprocess_steps:\n"
+            "      - op: fauna_canonical_uv\n"
+            "        texture_resolution: 512\n"
+        )
+        task = PreprocessSplitImages(
+            species="LynxID2025",
+            config_path=str(cfg_path),
+            split="test",
+            **COMMON,
+        )
+        reqs = task.requires()
+        assert isinstance(reqs, dict)
+        assert isinstance(reqs["canonical_mesh"], BuildSpeciesCanonical)
+        # Both splits must depend on the same single consensus mesh.
+        train_task = PreprocessSplitImages(
+            species="LynxID2025",
+            config_path=str(cfg_path),
+            split="train",
+            **COMMON,
+        )
+        train_reqs = train_task.requires()
+        assert (
+            train_reqs["canonical_mesh"].output().path
+            == reqs["canonical_mesh"].output().path
+        )
+
+    def test_preprocess_split_no_canonical_dep_for_drct_only(self, tmp_path):
+        cfg_path = tmp_path / "species_config.yaml"
+        cfg_path.write_text(
+            "species:\n"
+            "  SeaTurtleID2022:\n"
+            "    preprocess_steps:\n"
+            "      - op: drct_upscale\n"
+            "        min_shorter_side: 128\n"
+        )
+        task = PreprocessSplitImages(
+            species="SeaTurtleID2022",
+            config_path=str(cfg_path),
+            split="test",
+            **COMMON,
+        )
+        reqs = task.requires()
+        # No canonical mesh dependency when canonical_uv is not configured.
+        assert reqs == {}
+
+    def test_build_species_canonical_output_path(self):
+        task = BuildSpeciesCanonical(species="LynxID2025", **COMMON)
+        assert task.output().path.endswith("LynxID2025/preprocess/canonical_mesh.pt")
 
 
 class TestGPUResources:

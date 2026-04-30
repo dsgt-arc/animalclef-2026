@@ -73,7 +73,14 @@ from ..data import get_species_meta, load_dataset
 from ..timing import timed_event
 from .base import BaseTask, SPECIES_WITH_TRAIN, _load_yaml_cached, atomic_write_path
 from .features import ExtractGlobalFeatures
-from .matching import LocalFeatureStore, RunLocalMatching
+from .matching import (
+    CanonicalViewSelectingStore,
+    LocalFeatureStore,
+    RunLocalMatching,
+    build_canonical_view_path_map_from_manifest,
+    build_path_map_from_manifest,
+)
+from .preprocessing import PreprocessSplitImages, has_canonical_uv_step
 from .retrieval import build_neighbor_sets, topk_search_gpu
 
 
@@ -310,7 +317,7 @@ class FitPairModel(luigi.Task):
 
     def requires(self):
         cfg_loader = self._load_species_cfgs()
-        reqs = {}
+        reqs: Dict[str, Any] = {}
         for sp in SPECIES_WITH_TRAIN:
             cfg = cfg_loader.get(sp, {})
             backbone = str(cfg.get("model_type", "miewid"))
@@ -323,6 +330,17 @@ class FitPairModel(luigi.Task):
                 backbone=backbone,
                 split="train",
             )
+            if has_canonical_uv_step(cfg):
+                # When canonical UV is configured, local matching needs the
+                # train-split manifest for its canonical_uv_path column.
+                reqs[f"{sp}__preprocess_train"] = PreprocessSplitImages(
+                    species=sp,
+                    data_root=self.data_root,
+                    artifact_root=self.artifact_root,
+                    config_path=self.config_path,
+                    limit=self.limit,
+                    split="train",
+                )
         return reqs
 
     def output(self):
@@ -409,6 +427,62 @@ class FitPairModel(luigi.Task):
             if not selected:
                 continue
 
+            # When canonical UV is configured, swap the path_map so all
+            # local-matching branches read UV PNGs instead of raw images.
+            path_map: Dict[str, str] = {}
+            view_path_map: Dict[str, Dict[str, str]] = {}
+            use_canonical_uv = has_canonical_uv_step(cfg)
+            if use_canonical_uv:
+                preprocess_key = f"{sp}__preprocess_train"
+                if preprocess_key not in reqs:
+                    raise RuntimeError(
+                        f"Canonical UV is configured for {sp} but "
+                        f"PreprocessSplitImages(train) was not declared in "
+                        f"FitPairModel.requires()."
+                    )
+                manifest = pd.read_parquet(reqs[preprocess_key].output().path)
+                build_canonical_view_path_map_from_manifest(
+                    manifest,
+                    out=view_path_map,
+                    synthetic_out=path_map,
+                )
+                build_path_map_from_manifest(
+                    manifest,
+                    use_canonical_uv=True,
+                    out=path_map,
+                )
+                # Drop mined pairs touching images with no valid canonical UV.
+                train_paths = sp_train["path"].astype(str).tolist()
+                valid_idx = frozenset(
+                    i for i, p in enumerate(train_paths) if p in view_path_map
+                )
+                # A: also intersect the neighbour sets so common_nbrs /
+                # mutual_topk features use only mappable neighbours.
+                nbrs = [s & valid_idx for s in nbrs]
+                before = len(selected)
+                selected = [
+                    s for s in selected if s[0] in valid_idx and s[1] in valid_idx
+                ]
+                # B: a canonical-configured species that ends up with zero
+                # mineable pairs is a hard error — silently skipping would
+                # leave the species without a calibrator while still
+                # training the global model on other species' raw-image
+                # data, which is a worse outcome than re-running.
+                if not selected:
+                    raise RuntimeError(
+                        f"FitPairModel: canonical UV is configured for {sp} "
+                        f"but every one of {before} mined train pair(s) was "
+                        f"dropped because at least one endpoint has no "
+                        f"valid canonical UV. Inspect the train manifest at "
+                        f"{reqs[preprocess_key].output().path} — likely "
+                        f"every train image failed canonical UV inference."
+                    )
+                if len(selected) != before:
+                    print(
+                        f"[pair-model] {sp}: dropped "
+                        f"{before - len(selected)}/{before} mined pairs "
+                        f"with missing canonical UV"
+                    )
             store = LocalFeatureStore(
                 root_dir=str(self.data_root),
                 max_side=int(cfg.get("local_max_side", 512)),
@@ -420,7 +494,17 @@ class FitPairModel(luigi.Task):
                     )
                 ),
                 device=device,
+                path_map=path_map,
+                require_path_map=use_canonical_uv,
             )
+            if use_canonical_uv:
+                store = CanonicalViewSelectingStore(
+                    store,
+                    view_path_map,
+                    policy=str(
+                        cfg.get("canonical_match_view_policy", "best_histogram")
+                    ),
+                )
             with timed_event(
                 "pair_model_local_matching",
                 species=str(sp),
