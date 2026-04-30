@@ -1,12 +1,14 @@
-"""High-resolution rasterization → per-vertex color accumulation.
+"""High-resolution rasterization → canonical surface texture observations.
 
-Lifted from ``users/anthony/experiments/003-gaussian-texture-fusion/src/gaussian_fusion/extract.py``
-with the per-pixel ``SurfelCloud`` intermediate dropped — single-image canonical
-UV needs per-vertex aggregates only, so we accumulate directly during rasterization.
+Lifted from ``users/anthony/experiments/003-gaussian-texture-fusion/src/gaussian_fusion/extract.py``.
+The surfel path keeps each visible source pixel as a colored point on the
+canonical 3D surface, avoiding Fauna/DMTet's sparse UV atlas. The legacy
+per-vertex accumulation path is retained for diagnostic ``uv_atlas`` mode.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Tuple
 
 import torch
@@ -91,6 +93,116 @@ def subdivide_mesh(
     for _ in range(levels):
         v, f = _subdivide_once(v, f)
     return v, f
+
+
+@dataclass
+class SurfelTensors:
+    """Per-image visible source pixels mapped onto the canonical 3D surface."""
+
+    canonical_pos: torch.Tensor  # [N, 3]
+    color_srgb: torch.Tensor  # [N, 3], source RGB in [0, 1]
+    weight: torch.Tensor  # [N], view-angle confidence
+    num_raw_pixels: int
+
+
+@torch.no_grad()
+def extract_surfels(
+    fauna_outputs: dict,
+    highres_image: torch.Tensor,
+    ctx,
+    subdivide_levels: int = 0,
+    cos_threshold: float = 0.2,
+    bary_threshold: float = 0.01,
+) -> SurfelTensors:
+    """Map visible source pixels to canonical 3D surface positions.
+
+    This is the 003-gaussian-texture-fusion representation: rasterize the
+    deformed mesh in source-image space, then use the same face IDs and
+    barycentrics to interpolate positions on the shared canonical mesh. Unlike
+    Fauna's DMTet UV atlas, this keeps every valid source pixel as a surfel and
+    avoids sparse triangle-atlas PNGs that are mostly black.
+    """
+    import nvdiffrast.torch as dr
+
+    deformed = fauna_outputs["shape"]
+    canonical = fauna_outputs["prior_shape"]
+    mvp = fauna_outputs["mvp"]
+    campos = fauna_outputs["campos"]
+    device = highres_image.device
+    _, _, img_h, img_w = highres_image.shape
+
+    v_def, faces = subdivide_mesh(
+        deformed.v_pos[0], deformed.t_pos_idx[0], levels=subdivide_levels
+    )
+    v_canon, faces_canon = subdivide_mesh(
+        canonical.v_pos[0], canonical.t_pos_idx[0], levels=subdivide_levels
+    )
+    if v_def.shape[0] != v_canon.shape[0] or not torch.equal(faces, faces_canon):
+        raise RuntimeError(
+            "Canonical/deformed topology mismatch; cannot extract surfels. "
+            "Rebuild the consensus canonical mesh."
+        )
+
+    V = v_def.shape[0]
+    faces_int = faces.int().contiguous()
+
+    v_h = torch.cat([v_def, torch.ones(V, 1, device=device)], dim=-1).unsqueeze(0)
+    v_clip = torch.bmm(v_h, mvp.transpose(-1, -2)).float()
+    rast, _ = dr.rasterize(ctx, v_clip, faces_int, (img_h, img_w))
+
+    face_ids = rast[0, :, :, 3]
+    visible = face_ids > 0
+    num_raw_pixels = int(visible.sum().item())
+    if not visible.any():
+        empty = torch.empty((0, 3), device=device)
+        return SurfelTensors(
+            canonical_pos=empty,
+            color_srgb=empty,
+            weight=torch.empty((0,), device=device),
+            num_raw_pixels=num_raw_pixels,
+        )
+
+    bary = rast[0, :, :, :2]
+    bary_w = 1.0 - bary[..., 0] - bary[..., 1]
+    bary_full = torch.stack([bary_w, bary[..., 0], bary[..., 1]], dim=-1)
+    valid = visible & (bary_full.min(dim=-1).values > bary_threshold)
+
+    def_nrm = _compute_vertex_normals(v_def, faces.long())
+    def_nrm_interp, _ = dr.interpolate(
+        def_nrm.unsqueeze(0).contiguous(), rast, faces_int
+    )
+    def_nrm_interp = def_nrm_interp[0]
+    def_nrm_interp = def_nrm_interp / (def_nrm_interp.norm(dim=-1, keepdim=True) + 1e-8)
+    def_pos_interp, _ = dr.interpolate(v_def.unsqueeze(0).contiguous(), rast, faces_int)
+    def_pos_interp = def_pos_interp[0]
+    view_dir = campos[0].unsqueeze(0).unsqueeze(0) - def_pos_interp
+    view_dir = view_dir / (view_dir.norm(dim=-1, keepdim=True) + 1e-8)
+    cos_weight = (def_nrm_interp * view_dir).sum(dim=-1).abs()
+    valid = valid & (cos_weight > cos_threshold)
+
+    if not valid.any():
+        empty = torch.empty((0, 3), device=device)
+        return SurfelTensors(
+            canonical_pos=empty,
+            color_srgb=empty,
+            weight=torch.empty((0,), device=device),
+            num_raw_pixels=num_raw_pixels,
+        )
+
+    canon_pos_interp, _ = dr.interpolate(
+        v_canon.unsqueeze(0).contiguous(), rast, faces_int
+    )
+    canon_pos = canon_pos_interp[0][valid]
+    y_coords, x_coords = torch.where(valid)
+    color_srgb = highres_image[0, :, y_coords, x_coords].T
+    weights = cos_weight[valid]
+
+    return SurfelTensors(
+        canonical_pos=canon_pos,
+        color_srgb=color_srgb,
+        weight=weights,
+        num_raw_pixels=num_raw_pixels,
+    )
 
 
 @torch.no_grad()

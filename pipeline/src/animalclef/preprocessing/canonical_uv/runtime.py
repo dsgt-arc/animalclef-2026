@@ -4,7 +4,9 @@ Two-step lifecycle:
 
 * :func:`load_fauna_runtime` is called once per task to load the Fauna
   checkpoint and create the nvdiffrast context.
-* :func:`apply_canonical_uv` is called per image to produce a UV PIL.
+* :func:`apply_canonical_uv` is called per image to produce a canonical
+  local-matching PIL. Default output is a single fixed-view surfel render;
+  legacy sparse DMTet UV-atlas rendering remains available for diagnostics.
 
 Imports of nvdiffrast / hydra / Fauna are deferred to first use so the
 pipeline package keeps working on CPU-only installs.
@@ -58,11 +60,25 @@ def validate_canonical_uv_step(step: Dict[str, Any]) -> None:
 
     Raises ``ValueError`` for unrecoverable config errors.
     """
-    subdivide_levels = int(step.get("subdivide_levels", 0))
-    if subdivide_levels != 0:
+    render_mode = (
+        str(step.get("canonical_render_mode", step.get("render_mode", "surfel")))
+        .strip()
+        .lower()
+    )
+    if render_mode not in {"surfel", "surfel_render", "uv_atlas", "uv", "atlas"}:
         raise ValueError(
-            "subdivide_levels > 0 requires UV subdivision support which is "
-            "not implemented yet; leave subdivide_levels at 0."
+            "canonical_render_mode/render_mode must be one of "
+            "{'surfel', 'uv_atlas'}; got "
+            f"{render_mode!r}."
+        )
+    subdivide_levels = int(step.get("subdivide_levels", 0))
+    if subdivide_levels < 0 or subdivide_levels > 3:
+        raise ValueError(f"subdivide_levels must be in [0, 3]; got {subdivide_levels}.")
+    if render_mode in {"uv_atlas", "uv", "atlas"} and subdivide_levels != 0:
+        raise ValueError(
+            "subdivide_levels > 0 requires UV subdivision support in uv_atlas "
+            "mode; use canonical_render_mode=surfel or leave subdivide_levels "
+            "at 0."
         )
     cos_threshold = float(step.get("cos_threshold", 0.2))
     if not 0.0 <= cos_threshold <= 1.0:
@@ -75,6 +91,9 @@ def validate_canonical_uv_step(step: Dict[str, Any]) -> None:
         raise ValueError(
             f"texture_resolution must be in (0, 4096]; got {texture_resolution}."
         )
+    point_size = int(step.get("surfel_point_size", step.get("point_size", 3)))
+    if point_size <= 0 or point_size > 31:
+        raise ValueError(f"surfel_point_size must be in [1, 31]; got {point_size}.")
 
 
 def load_fauna_runtime(
@@ -156,15 +175,17 @@ def apply_canonical_uv(
     runtime: FaunaRuntime,
     step: Dict[str, Any],
 ) -> Image.Image:
-    """Run Fauna + reproject + UV render on a single PIL image.
+    """Run Fauna + reproject + canonical surfel/UV render for one image.
 
     Args:
         img: Source PIL image (any resolution; original camera-trap pixels).
         runtime: Result of :func:`load_fauna_runtime`.
         step: Config dict from ``species_config.yaml``. Recognised keys:
+            ``canonical_render_mode`` (``surfel`` default, or ``uv_atlas``),
             ``texture_resolution`` (int, default 512), ``subdivide_levels``
             (int, default 0), ``cos_threshold`` (float, default 0.2),
-            ``bary_threshold`` (float, default 0.01).
+            ``bary_threshold`` (float, default 0.01), plus surfel camera keys
+            such as ``surfel_azimuth_deg`` and ``surfel_point_size``.
 
     Returns:
         PIL ``RGB`` image of size ``texture_resolution × texture_resolution``.
@@ -173,8 +194,12 @@ def apply_canonical_uv(
     """
     import torchvision.transforms.functional as TF
 
-    from .extract import extract_vertex_colors
-    from .render import render_vertex_colors_to_uv
+    from .extract import extract_surfels, extract_vertex_colors
+    from .render import (
+        make_orbit_mvp,
+        render_surfel_cloud,
+        render_vertex_colors_to_uv,
+    )
 
     fauna = runtime.fauna
 
@@ -185,6 +210,11 @@ def apply_canonical_uv(
     subdivide_levels = int(step.get("subdivide_levels", 0))
     cos_threshold = float(step.get("cos_threshold", 0.2))
     bary_threshold = float(step.get("bary_threshold", 0.01))
+    render_mode = (
+        str(step.get("canonical_render_mode", step.get("render_mode", "surfel")))
+        .strip()
+        .lower()
+    )
     allow_per_image_canonical = bool(step.get("allow_per_image_canonical", False))
 
     if fauna._canonical_prior is None and not allow_per_image_canonical:
@@ -231,10 +261,50 @@ def apply_canonical_uv(
         fauna_outputs = fauna.infer(fauna_input)
 
     prior_shape = fauna_outputs["prior_shape"]
+
+    if render_mode in {"surfel", "surfel_render"}:
+        surfels = extract_surfels(
+            fauna_outputs,
+            highres,
+            fauna.ctx,
+            subdivide_levels=subdivide_levels,
+            cos_threshold=cos_threshold,
+            bary_threshold=bary_threshold,
+        )
+
+        v_pos = prior_shape.v_pos[0]
+        v_min = v_pos.min(dim=0).values
+        v_max = v_pos.max(dim=0).values
+        center = ((v_min + v_max) / 2).detach().cpu().tolist()
+        extent = (v_max - v_min).detach().cpu()
+        distance_scale = float(step.get("surfel_camera_distance_scale", 2.5))
+        distance = max(float(extent.max().item()) * distance_scale, 1e-3)
+        mvp = make_orbit_mvp(
+            center,
+            distance,
+            azimuth_deg=float(step.get("surfel_azimuth_deg", 90.0)),
+            elevation_deg=float(step.get("surfel_elevation_deg", 15.0)),
+            fov_deg=float(step.get("surfel_fov_deg", 25.0)),
+        )
+        bg_raw = step.get("surfel_bg_color", [0.15, 0.15, 0.15])
+        if not isinstance(bg_raw, (list, tuple)) or len(bg_raw) != 3:
+            raise ValueError("surfel_bg_color must be a 3-element RGB list")
+        bg_color = tuple(float(x) for x in bg_raw)
+        render = render_surfel_cloud(
+            surfels.canonical_pos,
+            surfels.color_srgb,
+            mvp,
+            resolution=(texture_resolution, texture_resolution),
+            bg_color=bg_color,
+            point_size=int(step.get("surfel_point_size", step.get("point_size", 3))),
+        )
+        arr = (render.detach().clamp(0, 1).cpu().numpy() * 255).astype(np.uint8)
+        return Image.fromarray(arr, mode="RGB")
+
     if prior_shape.v_tex is None or prior_shape.t_tex_idx is None:
         raise RuntimeError(
             "Fauna prior_shape lacks UV coordinates (v_tex / t_tex_idx). "
-            "Cannot render canonical UV."
+            "Cannot render canonical UV atlas."
         )
 
     vertex_colors, _vertex_weights, _v_canon, _faces_canon = extract_vertex_colors(

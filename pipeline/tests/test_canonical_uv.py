@@ -10,7 +10,11 @@ from animalclef.preprocessing.canonical_uv.extract import (
     srgb_to_linear,
     subdivide_mesh,
 )
-from animalclef.preprocessing.canonical_uv.render import _splat_3d_to_uv_colors
+from animalclef.preprocessing.canonical_uv.render import (
+    _splat_3d_to_uv_colors,
+    make_orbit_mvp,
+    render_surfel_cloud,
+)
 
 
 def test_srgb_linear_roundtrip():
@@ -99,8 +103,8 @@ def test_apply_canonical_uv_raises_without_consensus_mesh():
         apply_canonical_uv(img, runtime, {"texture_resolution": 128})
 
 
-def test_apply_canonical_uv_raises_on_subdivide_levels_before_gpu_work():
-    """subdivide_levels > 0 should fail before any inference happens."""
+def test_apply_canonical_uv_raises_on_uv_atlas_subdivide_before_gpu_work():
+    """UV-atlas subdivide_levels > 0 should fail before any inference."""
     from PIL import Image
 
     from animalclef.preprocessing.canonical_uv.runtime import (
@@ -119,8 +123,39 @@ def test_apply_canonical_uv_raises_on_subdivide_levels_before_gpu_work():
     img = Image.new("RGB", (64, 64), (128, 128, 128))
     with pytest.raises(ValueError, match="subdivide_levels"):
         apply_canonical_uv(
-            img, runtime, {"texture_resolution": 128, "subdivide_levels": 1}
+            img,
+            runtime,
+            {
+                "texture_resolution": 128,
+                "subdivide_levels": 1,
+                "canonical_render_mode": "uv_atlas",
+            },
         )
+
+
+def test_render_surfel_cloud_draws_non_background_pixels():
+    positions = torch.tensor([[0.0, 0.0, 0.0]], dtype=torch.float32)
+    colors = torch.tensor([[1.0, 0.0, 0.0]], dtype=torch.float32)
+    mvp = torch.eye(4, dtype=torch.float32)
+
+    img = render_surfel_cloud(
+        positions,
+        colors,
+        mvp,
+        resolution=(17, 17),
+        bg_color=(0.15, 0.15, 0.15),
+        point_size=3,
+    )
+
+    assert img.shape == (17, 17, 3)
+    assert torch.allclose(img[8, 8], torch.tensor([1.0, 0.0, 0.0]))
+    assert torch.allclose(img[0, 0], torch.tensor([0.15, 0.15, 0.15]))
+
+
+def test_make_orbit_mvp_has_expected_shape():
+    mvp = make_orbit_mvp([0.0, 0.0, 0.0], 2.5, azimuth_deg=90)
+    assert mvp.shape == (4, 4)
+    assert torch.isfinite(mvp).all()
 
 
 @pytest.mark.gpu

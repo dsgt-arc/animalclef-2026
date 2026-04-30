@@ -1,10 +1,10 @@
 # Lynx canonical-UV preset.
 #
-# Mirrors species_config.yaml but flips on per-image Fauna3D canonical-UV
-# preprocessing for LynxID2025. When canonical UV is active, every local
-# matching branch (lg_superpoint, lg_sift, lg_aliked, lg_disk) reads the
-# UV PNG instead of the original image — global features (MiewID) keep
-# using the natural image so retrieval / shortlisting is unchanged.
+# Mirrors species_config.yaml but flips on per-image Fauna3D canonical-render
+# preprocessing for LynxID2025. When canonical rendering is active, every local
+# matching branch (lg_superpoint, lg_sift, lg_aliked, lg_disk) reads a fixed-view
+# canonical surfel PNG instead of the original image — global features (MiewID)
+# keep using the natural image so retrieval / shortlisting is unchanged.
 #
 # Use with jobs/run-lynx-canonical.sbatch (or any other entrypoint that
 # accepts --config-path). Other species fall through to defaults.
@@ -16,7 +16,7 @@
 #      cross-orientation different-ID pairs (use metadata.csv `orientation`).
 #      Compare against a baseline run with species_config.yaml.
 #   4. If same-ID jumps significantly while different-ID stays near baseline,
-#      canonical UV helps; promote to production. Otherwise file a negative
+#      canonical rendering helps; promote to production. Otherwise file a negative
 #      result on issue #12.
 
 defaults:
@@ -56,9 +56,13 @@ species:
     min_k_matches: 8
     preprocess_steps:
       - op: fauna_canonical_uv
+        canonical_render_mode: surfel
         texture_resolution: 512
         cos_threshold: 0.2
         bary_threshold: 0.01
+        surfel_azimuth_deg: 90
+        surfel_elevation_deg: 15
+        surfel_point_size: 3
 
   SalamanderID2025:
     model_type: miewid
