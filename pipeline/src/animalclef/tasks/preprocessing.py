@@ -386,7 +386,10 @@ class BuildSpeciesCanonical(BaseTask):
         stacked = torch.stack(embeddings, dim=0)
         consensus = stacked.mean(dim=0).to(fauna.device)
         with timed_event("build_species_canonical_dmtet", species=str(self.species)):
-            prior = fauna.build_canonical(consensus.unsqueeze(0))
+            # Fauna DMTet expects a single 1-D shape embedding; get_sdf() adds
+            # the point dimension internally. Passing [1, D] makes its repeat()
+            # call fail at runtime.
+            prior = fauna.build_canonical(consensus)
 
         # Validate the canonical mesh exposes a UV chart NOW, while we have
         # diagnostic info on hand. Otherwise the failure surfaces later as
