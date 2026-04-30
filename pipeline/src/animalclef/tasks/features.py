@@ -37,10 +37,12 @@ import contextlib
 from typing import List
 
 import luigi
+import pandas as pd
 import torch
 from tqdm.auto import tqdm
 
-from ..data import get_species_meta, load_dataset, make_loader
+from ..data import PathImageDataset, get_species_meta, load_dataset, make_loader
+from .preprocessing import PreprocessSplitImages, get_preprocess_steps
 from ..models import get_global_transform, get_model
 from ..timing import timed_event
 from .base import BaseTask, atomic_write_path
@@ -110,6 +112,22 @@ class ExtractGlobalFeatures(BaseTask):
 
     resources = {"gpu": 1}
 
+    def _preprocess_task(self):
+        cfg = self.species_cfg()
+        if not get_preprocess_steps(cfg):
+            return None
+        return PreprocessSplitImages(
+            species=self.species,
+            data_root=self.data_root,
+            artifact_root=self.artifact_root,
+            config_path=self.config_path,
+            limit=self.limit,
+            split=self.split,
+        )
+
+    def requires(self):
+        return self._preprocess_task() or {}
+
     def output(self):
         return self.output_path("features", f"{self.backbone}_{self.split}.pt")
 
@@ -126,7 +144,27 @@ class ExtractGlobalFeatures(BaseTask):
                 f"No metadata rows for species={self.species} split={self.split}"
             )
 
-        subset = dataset.get_subset(sp_meta["orig_index"].values)
+        preprocess_task = self._preprocess_task()
+        if preprocess_task is not None:
+            manifest_df = pd.read_parquet(preprocess_task.output().path)
+            merge_left = sp_meta.assign(image_id=sp_meta["image_id"].astype(str))
+            merge_right = manifest_df[["image_id", "processed_path"]].assign(
+                image_id=manifest_df["image_id"].astype(str)
+            )
+            merged = merge_left.merge(
+                merge_right,
+                on="image_id",
+                how="left",
+                validate="one_to_one",
+            )
+            if merged["processed_path"].isna().any():
+                raise RuntimeError(
+                    f"Missing preprocessed paths for species={self.species} split={self.split}"
+                )
+            subset = PathImageDataset(merged["processed_path"].astype(str).tolist())
+        else:
+            subset = dataset.get_subset(sp_meta["orig_index"].values)
+
         model = get_model(str(self.backbone))
         with timed_event(
             "extract_global_features",
@@ -135,6 +173,7 @@ class ExtractGlobalFeatures(BaseTask):
             backbone=str(self.backbone),
             n_rows=int(len(sp_meta)),
             image_size=int(image_size),
+            preprocessing_enabled=int(preprocess_task is not None),
         ):
             feats = extract_global_features(
                 model,

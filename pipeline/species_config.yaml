@@ -7,6 +7,16 @@
 # Parameter glossary:
 #   model_type            Global backbone: miewid | megadescriptor.
 #   image_size            Square input size for global feature extraction.
+#   preprocess_steps      Optional ordered image preprocessing steps.
+#                         Example deterministic resize:
+#                           - op: upscale
+#                             min_shorter_side: 128
+#                             resample: lanczos
+#                         Example DRCT SR:
+#                           - op: drct_upscale
+#                             min_shorter_side: 128
+#                             target_shorter_side: 128
+#                             max_input_dim: 1024
 #   retrieval_k_test      Top-K neighbours per test image for the graph context.
 #   pair_k_test           Top-K of those that get expensive local matching.
 #   retrieval_k_train     Top-K neighbours into the train gallery (0 disables).
@@ -112,6 +122,11 @@ species:
     max_neg_per_img: 6
     min_lg_strong_matches: 3
     min_k_matches: 8
+    preprocess_steps:
+      - op: drct_upscale
+        min_shorter_side: 128
+        target_shorter_side: 128
+        max_input_dim: 1024
 
   TexasHornedLizards:
     model_type: miewid

@@ -1,0 +1,110 @@
+# Smoke-test configuration for the modular DRCT preprocessing path.
+#
+# Same reduced-width knobs as species_config.smoke.yaml, plus SeaTurtleID2022
+# image preprocessing enabled so the new cached preprocessing stage is exercised
+# on a compute node.
+
+defaults:
+  cluster_method: leiden
+  leiden_resolution: 0.03
+  leiden_n_iterations: -1
+  leiden_max_comm_size: 0
+  active_local_branches:
+    - lg_superpoint
+
+species:
+  LynxID2025:
+    model_type: miewid
+    image_size: 384
+    retrieval_k_test: 12
+    pair_k_test: 6
+    retrieval_k_train: 8
+    pair_k_train: 6
+    train_pair_topk: 12
+    tau_core: 0.93
+    tau_expand: 0.88
+    leiden_resolution: 0.02
+    leiden_edge_floor: 0.82
+    min_common_nbrs: 2
+    known_attach_p: 0.94
+    known_attach_margin: 0.04
+    known_attach_support: 2
+    local_max_side: 256
+    local_max_kp: 512
+    max_pos_per_img: 3
+    max_neg_per_img: 3
+    min_lg_strong_matches: 3
+    min_k_matches: 8
+
+  SalamanderID2025:
+    model_type: miewid
+    image_size: 384
+    retrieval_k_test: 12
+    pair_k_test: 6
+    retrieval_k_train: 8
+    pair_k_train: 6
+    train_pair_topk: 12
+    tau_core: 0.96
+    tau_expand: 0.88
+    leiden_resolution: 0.03
+    leiden_edge_floor: 0.90
+    min_common_nbrs: 3
+    known_attach_p: 0.95
+    known_attach_margin: 0.04
+    known_attach_support: 2
+    local_max_side: 256
+    local_max_kp: 512
+    max_pos_per_img: 3
+    max_neg_per_img: 3
+    min_lg_strong_matches: 3
+    min_k_matches: 8
+
+  SeaTurtleID2022:
+    model_type: megadescriptor
+    image_size: 384
+    retrieval_k_test: 12
+    pair_k_test: 6
+    retrieval_k_train: 8
+    pair_k_train: 6
+    train_pair_topk: 12
+    tau_core: 0.92
+    tau_expand: 0.85
+    leiden_resolution: 0.02
+    leiden_edge_floor: 0.81
+    min_common_nbrs: 2
+    known_attach_p: 0.93
+    known_attach_margin: 0.04
+    known_attach_support: 2
+    local_max_side: 384
+    local_max_kp: 1024
+    max_pos_per_img: 3
+    max_neg_per_img: 3
+    min_lg_strong_matches: 3
+    min_k_matches: 8
+    preprocess_steps:
+      - op: drct_upscale
+        min_shorter_side: 256
+        target_shorter_side: 256
+        max_input_dim: 1024
+
+  TexasHornedLizards:
+    model_type: miewid
+    image_size: 384
+    retrieval_k_test: 12
+    pair_k_test: 6
+    retrieval_k_train: 0
+    pair_k_train: 0
+    train_pair_topk: 0
+    tau_core: 0.95
+    tau_expand: 0.90
+    min_common_nbrs: 3
+    known_attach_p: 1.0
+    known_attach_margin: 1.0
+    known_attach_support: 99
+    local_max_side: 256
+    local_max_kp: 512
+    max_pos_per_img: 0
+    max_neg_per_img: 0
+    min_lg_strong_matches: 3
+    min_k_matches: 8
+    cluster_method: cc

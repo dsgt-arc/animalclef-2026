@@ -31,7 +31,7 @@ cd pipeline
 # CPU-only install (unit tests + CLI smoke).
 uv sync
 
-# Add GPU-only local-matching deps (kornia + lightglue) when running the real pipeline.
+# Add GPU-only deps (local matching + optional DRCT preprocessing) when running the real pipeline.
 uv sync --extra gpu
 ```
 
@@ -75,16 +75,36 @@ Config values come from `species_config.yaml`; CLI flags override them.
 ## Architecture
 
 ```
-ExtractGlobalFeatures ──┐
-                         ├── TopKRetrieval ──┐
-ExtractGlobalFeatures ──┘                    │
-        (per backbone)                       ├── RunLocalMatching
+PreprocessSplitImages* ─► ExtractGlobalFeatures ──┐
+                                                    ├── TopKRetrieval ──┐
+PreprocessSplitImages* ─► ExtractGlobalFeatures ──┘                    │
+                (optional; per split)                                  ├── RunLocalMatching
+        (per backbone)                                                 │
                                               │         │
                                               │         ▼
                                               │    FitPairModel ── ScorePairs ── ClusterSpecies ── BuildSpeciesSubmission
                                               │                                                             │
                                               └─────────────────────────────────────────────────────────────┴── MergeSubmission
 ```
+
+`PreprocessSplitImages` is optional and only appears when `preprocess_steps`
+are configured for a species.
+
+Example config:
+
+```yaml
+species:
+  SeaTurtleID2022:
+    preprocess_steps:
+      - op: drct_upscale
+        min_shorter_side: 128
+        target_shorter_side: 128
+        max_input_dim: 1024
+```
+
+The built-in preprocessing registry currently supports:
+- `upscale`: deterministic resize-based upsampling to a minimum shorter side
+- `drct_upscale`: model-backed DRCT x4 super-resolution, triggered only below a threshold
 
 Each box is a `luigi.Task`. Luigi checks `task.output()` before running: if
 the file already exists, the task skips. That means **the outputs ARE the
@@ -140,7 +160,7 @@ The default `pytest` config skips tests marked `@pytest.mark.gpu`.
 | **New global backbone** | `src/animalclef/models.py` | Add a `<Name>Wrapper` nn.Module, extend `get_model()`'s `if/elif` chain, add preprocessing stats to `MODEL_PREPROCESS`, append to `BACKBONE_NAMES` in `tasks/base.py`. |
 | **New local-match branch** | `src/animalclef/tasks/matching.py` | Subclass the pattern used by `OfficialLightGlueBranch`; add its identifier to `active_local_branches` in `species_config.yaml`. |
 | **New clustering method** | `src/animalclef/tasks/clustering.py` | Add a `cluster_test_pairs_<method>()` function; register in `cluster_test_pairs()` dispatcher. |
-| **New preprocessing stage** | `src/animalclef/tasks/<stage>.py` | Add a Luigi task; wire it into a species override's `requires()` (see `species/sea_turtle.py`). |
+| **New preprocessing stage** | `src/animalclef/tasks/preprocessing.py` | Add a step handler to the preprocessing registry, then let `ExtractGlobalFeatures` / `RunLocalMatching` consume the shared manifest automatically. |
 | **New pair feature** | `src/animalclef/tasks/calibration.py` | Extend `build_pair_df`; default it to 0 in `ensure_feature_cols`; unit-test in `tests/test_calibration.py`. |
 | **New config knob** | `pipeline/species_config.yaml` | Add to `defaults:` and/or per-species overrides; document in the file's inline comments; thread through via `_load_species_config` in `cli.py`. |
 
@@ -163,6 +183,7 @@ pipeline/
 │   │   ├── base.py              # BaseTask, species constants
 │   │   ├── features.py          # ExtractGlobalFeatures (GPU)
 │   │   ├── matching.py          # RunLocalMatching + LightGlue branches (GPU)
+│   │   ├── preprocessing.py     # Optional cached image preprocessing stage
 │   │   ├── retrieval.py         # TopKRetrieval + pair enumeration
 │   │   ├── calibration.py       # FitPairModel, ScorePairs + pair builders
 │   │   ├── clustering.py        # ClusterSpecies + Leiden, CC, attach helpers
