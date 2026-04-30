@@ -42,7 +42,10 @@ import torch
 from tqdm.auto import tqdm
 
 from ..data import PathImageDataset, get_species_meta, load_dataset, make_loader
-from .preprocessing import PreprocessSplitImages, get_preprocess_steps
+from .preprocessing import (
+    PreprocessSplitImages,
+    has_chain_preprocess_steps,
+)
 from ..models import get_global_transform, get_model
 from ..timing import timed_event
 from .base import BaseTask, atomic_write_path
@@ -114,7 +117,10 @@ class ExtractGlobalFeatures(BaseTask):
 
     def _preprocess_task(self):
         cfg = self.species_cfg()
-        if not get_preprocess_steps(cfg):
+        # Side-effect ops (canonical UV, etc.) leave processed_path on the
+        # source image, so global feature extraction doesn't need the
+        # preprocessing manifest. Only depend on it when a chain step exists.
+        if not has_chain_preprocess_steps(cfg):
             return None
         return PreprocessSplitImages(
             species=self.species,

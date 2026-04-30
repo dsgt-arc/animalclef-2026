@@ -32,6 +32,21 @@ gpu = [
     "spandrel",
     "huggingface-hub",
 ]
+# Fauna3D canonical-UV preprocessing. Activated by the `fauna_canonical_uv`
+# preprocessing op. nvdiffrast compiles a CUDA extension at install time and
+# requires `torch` to be importable in its build env; we therefore mark it
+# `no-build-isolation` (see `[tool.uv]` below) and rely on `torch` already
+# being installed (via the `gpu` extra). The sbatch script orders these:
+# `uv sync --extra gpu` then `uv sync --extra fauna`. pytorch3d is required
+# only when subdivide_levels>0 in the canonical_uv op (not exercised by v1).
+fauna = [
+    "hydra-core",
+    "omegaconf",
+    "imageio",
+    "einops",
+    "accelerate",
+    "nvdiffrast @ git+https://github.com/NVlabs/nvdiffrast",
+]
 dev = [
     "pytest",
 ]
@@ -41,6 +56,12 @@ animalclef = "animalclef.__main__:main"
 
 [tool.uv.sources]
 lightglue = { git = "https://github.com/cvg/LightGlue.git" }
+
+[tool.uv]
+# nvdiffrast's setup.py imports `torch` at install time; PEP 517 build
+# isolation would put it in a venv without torch. Disable isolation and
+# rely on the `gpu` extra (which installs torch) running first.
+no-build-isolation-package = ["nvdiffrast"]
 
 [build-system]
 requires = ["hatchling"]

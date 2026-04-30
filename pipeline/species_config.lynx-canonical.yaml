@@ -1,0 +1,134 @@
+# Lynx canonical-UV preset.
+#
+# Mirrors species_config.yaml but flips on per-image Fauna3D canonical-UV
+# preprocessing for LynxID2025. When canonical UV is active, every local
+# matching branch (lg_superpoint, lg_sift, lg_aliked, lg_disk) reads the
+# UV PNG instead of the original image — global features (MiewID) keep
+# using the natural image so retrieval / shortlisting is unchanged.
+#
+# Use with jobs/run-lynx-canonical.sbatch (or any other entrypoint that
+# accepts --config-path). Other species fall through to defaults.
+#
+# Issue #12 probe protocol:
+#   1. Run this config on the dev split.
+#   2. Inspect artifacts/LynxID2025/matching/local_scores.parquet.
+#   3. Compare lg_disk_n on cross-orientation same-ID pairs vs
+#      cross-orientation different-ID pairs (use metadata.csv `orientation`).
+#      Compare against a baseline run with species_config.yaml.
+#   4. If same-ID jumps significantly while different-ID stays near baseline,
+#      canonical UV helps; promote to production. Otherwise file a negative
+#      result on issue #12.
+
+defaults:
+  cluster_method: leiden
+  leiden_resolution: 0.03
+  leiden_n_iterations: -1
+  leiden_max_comm_size: 0
+  active_local_branches:
+    - lg_superpoint
+    - lg_sift
+    - lg_aliked
+    - lg_disk
+
+species:
+  LynxID2025:
+    model_type: miewid
+    image_size: 512
+    retrieval_k_test: 40
+    pair_k_test: 20
+    retrieval_k_train: 30
+    pair_k_train: 20
+    train_pair_topk: 48
+    tau_core: 0.84
+    tau_expand: 0.82
+    leiden_resolution: 0.001174
+    leiden_edge_floor: 0.708516
+    min_common_nbrs: 1
+    known_attach_p: 0.92
+    known_attach_margin: 0.0
+    known_attach_support: 1
+    cluster_method: cc
+    local_max_side: 512
+    local_max_kp: 2048
+    max_pos_per_img: 6
+    max_neg_per_img: 6
+    min_lg_strong_matches: 3
+    min_k_matches: 8
+    preprocess_steps:
+      - op: fauna_canonical_uv
+        texture_resolution: 512
+        cos_threshold: 0.2
+        bary_threshold: 0.01
+
+  SalamanderID2025:
+    model_type: miewid
+    image_size: 512
+    retrieval_k_test: 60
+    pair_k_test: 30
+    retrieval_k_train: 30
+    pair_k_train: 30
+    train_pair_topk: 72
+    tau_core: 0.92
+    tau_expand: 0.78
+    leiden_resolution: 0.008
+    leiden_edge_floor: 0.82
+    min_common_nbrs: 2
+    known_attach_p: 0.90
+    known_attach_margin: 0.0
+    known_attach_support: 1
+    local_max_side: 512
+    local_max_kp: 2048
+    max_pos_per_img: 8
+    max_neg_per_img: 8
+    min_lg_strong_matches: 3
+    min_k_matches: 8
+
+  SeaTurtleID2022:
+    model_type: megadescriptor
+    image_size: 384
+    retrieval_k_test: 50
+    pair_k_test: 25
+    retrieval_k_train: 30
+    pair_k_train: 30
+    train_pair_topk: 48
+    tau_core: 0.95
+    tau_expand: 0.89
+    leiden_resolution: 0.03
+    leiden_edge_floor: 0.85
+    min_common_nbrs: 3
+    known_attach_p: 0.95
+    known_attach_margin: 0.06
+    known_attach_support: 2
+    local_max_side: 512
+    local_max_kp: 2048
+    max_pos_per_img: 6
+    max_neg_per_img: 6
+    min_lg_strong_matches: 3
+    min_k_matches: 8
+    preprocess_steps:
+      - op: drct_upscale
+        min_shorter_side: 128
+        target_shorter_side: 128
+        max_input_dim: 1024
+
+  TexasHornedLizards:
+    model_type: miewid
+    image_size: 512
+    retrieval_k_test: 60
+    pair_k_test: 30
+    retrieval_k_train: 0
+    pair_k_train: 0
+    train_pair_topk: 0
+    tau_core: 0.95
+    tau_expand: 0.90
+    min_common_nbrs: 3
+    known_attach_p: 1.0
+    known_attach_margin: 1.0
+    known_attach_support: 99
+    local_max_side: 512
+    local_max_kp: 2048
+    max_pos_per_img: 0
+    max_neg_per_img: 0
+    min_lg_strong_matches: 3
+    min_k_matches: 8
+    cluster_method: cc

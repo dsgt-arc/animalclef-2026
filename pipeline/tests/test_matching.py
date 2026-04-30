@@ -13,7 +13,7 @@ def _patched_store(monkeypatch, tmp_path):
     """LocalFeatureStore with stubbed image loader and no real branches."""
     load_calls: list[str] = []
 
-    def fake_load_rgb_tensor(abs_path, max_side=None):
+    def fake_load_rgb_tensor(abs_path, max_side=None, strict=False):
         load_calls.append(abs_path)
         return torch.zeros((3, 16, 16), dtype=torch.float32)
 
