@@ -61,8 +61,8 @@ species:
     min_k_matches: 8
 
   SeaTurtleID2022:
-    model_type: megadescriptor
-    image_size: 384
+    model_type: miewid
+    image_size: 512
     retrieval_k_test: 24
     pair_k_test: 12
     retrieval_k_train: 16

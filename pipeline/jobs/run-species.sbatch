@@ -1,8 +1,8 @@
 #!/bin/bash
 #SBATCH --job-name=animalclef-species
 #SBATCH --account=paceship-clef2026_animalclef
-#SBATCH -N1 -n1 --cpus-per-task=8 --mem-per-cpu=8G
-#SBATCH --gres=gpu:1
+#SBATCH -N1 -n1 --cpus-per-task=6 --mem=64G
+#SBATCH --gres=gpu:rtx_6000:1
 #SBATCH -p gpu-rtx6000
 #SBATCH -t480 -qinferno
 #SBATCH --output=logs/animalclef-%x-%j.out
@@ -61,6 +61,10 @@ export UV_PROJECT_ENVIRONMENT="${TMPDIR}/${SLURM_JOB_ID}/.venv"
 export UV_LINK_MODE=copy
 
 module load cuda/12.6.1
+module load python/3.12.5
+module load uv/0.9.17
+
+export UV_PYTHON="${UV_PYTHON:-3.12}"
 
 echo "Species:      $SPECIES"
 echo "Data dir:     $DATA_DIR"
@@ -72,7 +76,7 @@ echo "Venv:         $UV_PROJECT_ENVIRONMENT"
 echo ""
 
 echo "Installing dependencies (CPU+GPU extras)..."
-uv sync --extra gpu
+uv sync --python "$UV_PYTHON" --extra gpu
 echo ""
 
 echo "=== Running pipeline: $SPECIES ==="
@@ -122,10 +126,36 @@ summary.update(
         "slurm_job_id": r"${SLURM_JOB_ID}",
     }
 )
+truth_path = r"${DATA_DIR}/dev_truth.csv"
+submission_path = r"${ARTIFACTS_DIR}/${SPECIES}/submission/species_submission.csv"
+if os.path.exists(truth_path) and os.path.exists(submission_path):
+    import pandas as pd
+    from animalclef.tasks.submission import compute_ari
+
+    species_name = r"${SPECIES}"
+    truth = pd.read_csv(truth_path)
+    preds = pd.read_csv(submission_path)
+    species_truth = truth.loc[truth["dataset"].astype(str) == species_name].copy()
+    if len(species_truth):
+        merged = species_truth.merge(preds, on="image_id", how="left")
+        if merged["cluster"].isna().any():
+            missing = int(merged["cluster"].isna().sum())
+            summary["dev_ari_error"] = f"missing {missing} prediction rows"
+        else:
+            ari = compute_ari(merged["true_identity"], merged["cluster"])
+            summary[f"ari_{species_name}"] = float(ari)
+            summary["truth_rows"] = int(len(merged))
 with open(r"${PROFILE_SUMMARY_PATH}", "w") as f:
     json.dump(summary, f, indent=2, sort_keys=True)
 print(json.dumps(summary, indent=2, sort_keys=True))
 print(f"METRIC wall_s={summary['wall_s']:.6f}")
+for key in (f"ari_{summary['species']}", "truth_rows"):
+    if key in summary:
+        value = summary[key]
+        if isinstance(value, float):
+            print(f"METRIC {key}={value:.6f}")
+        else:
+            print(f"METRIC {key}={value}")
 PY
 
 echo ""

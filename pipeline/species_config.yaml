@@ -101,8 +101,8 @@ species:
     min_k_matches: 8
 
   SeaTurtleID2022:
-    model_type: megadescriptor
-    image_size: 384
+    model_type: miewid
+    image_size: 512
     retrieval_k_test: 50
     pair_k_test: 25
     retrieval_k_train: 30
@@ -122,11 +122,6 @@ species:
     max_neg_per_img: 6
     min_lg_strong_matches: 3
     min_k_matches: 8
-    preprocess_steps:
-      - op: drct_upscale
-        min_shorter_side: 128
-        target_shorter_side: 128
-        max_input_dim: 1024
 
   TexasHornedLizards:
     model_type: miewid
